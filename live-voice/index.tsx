@@ -22,7 +22,7 @@ function wavePath(line: number, volume: number, time: number) {
   const remote = line >= LINES_PER_VOICE;
   const layer = line % LINES_PER_VOICE;
   const direction = remote ? -1 : 1;
-  const height = (7 + volume * 59) * (1 - layer * 0.14);
+  const height = (22 + volume * 52) * (1 - layer * 0.14);
   let path = "";
   for (let step = 0; step <= 72; step++) {
     const x = step / 72;
@@ -121,7 +121,7 @@ export default defineAddon({
         return;
       }
 
-      if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection || !window.AudioContext) {
+      if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
         update({ message: unsupported });
         return;
       }
@@ -225,8 +225,9 @@ export default defineAddon({
         let remote = 0;
         const reduced = matchMedia("(prefers-reduced-motion: reduce)");
         function draw(now: number) {
-          local += ((call?.localLevel() ?? 0) - local) * 0.24;
-          remote += ((call?.remoteLevel() ?? 0) - remote) * 0.24;
+          const levels = call?.levels();
+          local += ((levels?.local ?? 0) - local) * 0.24;
+          remote += ((levels?.remote ?? 0) - remote) * 0.24;
           const time = reduced.matches ? 0 : (now / 620) % (Math.PI * 2);
           paths.forEach((path, line) => {
             const level = line < LINES_PER_VOICE ? local : remote;

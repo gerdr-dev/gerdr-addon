@@ -1,4 +1,5 @@
 import type { Commentary, LiveEvent } from "./delegation";
+import { displayLevel, watchPeerLevels } from "./levels";
 
 export type CallIssue = "microphone" | "signaling" | "disconnected" | "server" | "unconfirmed";
 
@@ -33,20 +34,35 @@ function waitForIce(peer: RTCPeerConnection, signal: AbortSignal) {
   });
 }
 
-function meter(context: AudioContext, stream: MediaStream) {
-  const analyser = context.createAnalyser();
-  analyser.fftSize = 512;
-  context.createMediaStreamSource(stream).connect(analyser);
-  const samples = new Float32Array(analyser.fftSize);
+function meterContext() {
+  try {
+    const context = new AudioContext();
+    void context.resume().catch(() => {});
+    return context;
+  } catch {
+    return undefined;
+  }
+}
 
-  return () => {
-    if (context.state !== "running") return 0;
-    analyser.getFloatTimeDomainData(samples);
-    let energy = 0;
-    for (const sample of samples) energy += sample * sample;
-    const rms = Math.sqrt(energy / samples.length);
-    return Math.min(1, Math.max(0, (rms - 0.008) * 5));
-  };
+function meter(context: AudioContext | undefined, stream: MediaStream) {
+  if (!context) return;
+  try {
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    const source = context.createMediaStreamSource(stream);
+    source.connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+
+    return () => {
+      if (context.state !== "running") return 0;
+      analyser.getFloatTimeDomainData(samples);
+      let energy = 0;
+      for (const sample of samples) energy += sample * sample;
+      return Math.sqrt(energy / samples.length);
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export function openCall(options: CallOptions) {
@@ -56,8 +72,8 @@ export function openCall(options: CallOptions) {
   let peer: RTCPeerConnection | undefined;
   let events: RTCDataChannel | undefined;
   // Unlock Web Audio while the start button’s user gesture is still active.
-  const context = new AudioContext();
-  void context.resume().catch(() => {});
+  const context = meterContext();
+  let peerLevels: ReturnType<typeof watchPeerLevels> | undefined;
   let localLevel: (() => number) | undefined;
   let remoteLevel: (() => number) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -73,7 +89,8 @@ export function openCall(options: CallOptions) {
     microphone?.getTracks().forEach((track) => track.stop());
     audio.pause();
     audio.srcObject = null;
-    void context.close().catch(() => {});
+    peerLevels?.stop();
+    void context?.close().catch(() => {});
   }
 
   function dispose() {
@@ -109,7 +126,7 @@ export function openCall(options: CallOptions) {
 
   async function play() {
     if (!audio.srcObject || closing || abort.signal.aborted) return;
-    void context.resume().catch(() => {});
+    void context?.resume().catch(() => {});
     let blocked = false;
     try {
       await audio.play();
@@ -166,6 +183,7 @@ export function openCall(options: CallOptions) {
           case "session.started":
             if (closing || started) return;
             started = true;
+            peerLevels = watchPeerLevels(connection);
             clearTimeout(timer);
             options.ready();
             break;
@@ -217,7 +235,12 @@ export function openCall(options: CallOptions) {
       muted = on;
       microphone?.getAudioTracks().forEach((track) => (track.enabled = !on));
     },
-    localLevel: () => (started && !closing && !muted ? (localLevel?.() ?? 0) : 0),
-    remoteLevel: () => (started && !closing ? (remoteLevel?.() ?? 0) : 0),
+    levels() {
+      const rtc = peerLevels?.read();
+      return {
+        local: started && !closing && !muted ? displayLevel(Math.max(localLevel?.() ?? 0, rtc?.local ?? 0)) : 0,
+        remote: started && !closing ? displayLevel(Math.max(remoteLevel?.() ?? 0, rtc?.remote ?? 0)) : 0,
+      };
+    },
   };
 }
