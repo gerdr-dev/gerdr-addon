@@ -1,7 +1,7 @@
 {
   "name": "Live voice",
-  "version": "1.0.0",
-  "description": "Talk with AI in real time through SubHub. See both voices in one waveform.",
+  "version": "1.1.0",
+  "description": "Talk to an existing Gerdr agent or start a standalone call through SubHub. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": ["screenshot.png"],
   "settings": [
@@ -28,7 +28,7 @@
   "i18n": {
     "zh": {
       "name": "实时语音",
-      "description": "通过 SubHub 和 AI 实时通话，在一组波形中同时看见双方音量。",
+      "description": "通过 SubHub 和原会话的 Agent 通话，也可以独立通话。一组波形同时显示双方音量。",
       "settings": {
         "baseUrl": {
           "title": "SubHub 地址",

@@ -1,6 +1,16 @@
 /// <reference path="../gerdr.d.ts" />
 
 import { openCall, type CallIssue } from "./call";
+import { bindConversation } from "./delegation";
+
+const VOICE_INSTRUCTIONS = "Speak naturally and concisely in the caller’s language.";
+const CONVERSATION_INSTRUCTIONS = [
+  VOICE_INSTRUCTIONS,
+  "You are the voice interface to the caller’s existing Gerdr agent conversation.",
+  "Delegate substantive requests, questions about their work, and follow-up instructions to the client. The existing agent has the conversation history and handles all tools and work.",
+  "Wait for the client’s result when the request depends on that agent. Keep brief natural acknowledgements, and never claim the agent started or finished work before receiving confirmation.",
+  "Read back results in your own concise words. If the client says it did not catch the request, ask the caller to repeat it.",
+].join(" ");
 
 type Phase = "idle" | "connecting" | "connected" | "closing";
 
@@ -34,12 +44,14 @@ export default defineAddon({
 
     let state = {
       open: false,
+      target: undefined as { id: string; title: string; cwd: string } | undefined,
       phase: "idle" as Phase,
       muted: false,
       playbackBlocked: false,
       message: "",
     };
     let call: ReturnType<typeof openCall> | undefined;
+    let conversation: ReturnType<typeof bindConversation> | undefined;
     const listeners = new Set<() => void>();
     function update(changes: Partial<typeof state>) {
       state = { ...state, ...changes };
@@ -116,6 +128,18 @@ export default defineAddon({
 
       update({ phase: "connecting", muted: false, playbackBlocked: false, message: "" });
       let rejection = "";
+      const target = state.target;
+      if (target) {
+        conversation = bindConversation({
+          send: (text) => g.actions.send(target.id, t("语音转写", "Voice transcript") + "\n" + text),
+          reply: () => g.sessions.reply(target.id),
+          speak: (event) => call?.speak(event),
+          missingTranscript: t("没收到这次请求的转写，请让用户再说一次。", "No transcript arrived for that request. Ask the caller to repeat it."),
+          sendFailed: t("无法确认指令已送达原会话。", "Delivery of the request to the Gerdr conversation could not be confirmed."),
+          replyUnavailable: t("未收到可播报的回复，请查看原会话。", "No reply is available to read aloud. Check the Gerdr conversation."),
+          needsInput: t("Agent 正在原会话等待你处理。", "The agent is waiting for your input in the Gerdr conversation."),
+        });
+      }
       try {
         call = openCall({
           audio,
@@ -126,7 +150,8 @@ export default defineAddon({
               body: {
                 session: {
                   model,
-                  instructions: "Speak naturally and concisely in the caller’s language. Keep answers self-contained and conversational.",
+                  instructions: target ? CONVERSATION_INSTRUCTIONS : VOICE_INSTRUCTIONS,
+                  ...(target && { delegation: { type: "client" } }),
                 },
                 transport: { type: "webrtc", sdp },
               },
@@ -142,9 +167,11 @@ export default defineAddon({
             return transport.sdp;
           },
           ready: () => update({ phase: "connected" }),
+          event: conversation?.receive,
           playbackBlocked: (blocked) => update({ playbackBlocked: blocked }),
           warning: (issue) => update({ message: issues[issue] }),
           ended(issue) {
+            detachConversation();
             call = undefined;
             update({
               phase: "idle",
@@ -155,12 +182,30 @@ export default defineAddon({
           },
         });
       } catch {
+        detachConversation();
         update({ phase: "idle", message: unsupported });
       }
     }
 
+    function detachConversation() {
+      conversation?.dispose();
+      conversation = undefined;
+    }
+
+    function openConversation(sessionId: string) {
+      if (state.phase !== "idle") return;
+      const target = g.state().sessions.find((session) => session.id === sessionId);
+      if (target) update({ open: true, target, message: "" });
+    }
+
+    function openStandalone() {
+      if (state.phase === "idle") update({ open: true, target: undefined, message: "" });
+      else update({ open: true });
+    }
+
     function hangUp() {
       if (!call || state.phase === "closing") return;
+      detachConversation();
       update({ phase: "closing", playbackBlocked: false, message: "" });
       call.end();
     }
@@ -233,6 +278,11 @@ export default defineAddon({
                 <span className={ui.cn("size-1.5 rounded-full", connected ? "bg-ok" : view.phase === "idle" ? "bg-muted-foreground" : "bg-warn")} />
                 <span role="status">{status}</span>
               </ui.DialogDescription>
+              {view.target && (
+                <p className="max-w-full truncate text-xs text-muted-foreground" title={view.target.cwd}>
+                  {view.target.title || view.target.cwd}
+                </p>
+              )}
             </ui.DialogHeader>
 
             <div className="rounded-2xl border bg-muted/30 px-3 pb-3 pt-1 sm:px-4">
@@ -310,19 +360,36 @@ export default defineAddon({
           aria-label={title}
           className={ui.cn(className, "grid shrink-0 place-items-center")}
           style={{ width: width ?? height, height: height ?? width }}
-          onClick={() => setOpen(true)}
+          onClick={openStandalone}
         >
           <icons.AudioLines className="size-[18px]" />
         </button>
       );
     }
 
-    const offs = [g.slot("overlay", CallDialog), g.slot("railButton", RailButton), g.command({ id: "live-voice.open", title, run: () => setOpen(true) })];
+    const offs = [
+      g.slot("overlay", CallDialog),
+      g.slot("railButton", RailButton),
+      g.command({ id: "live-voice.open", title, run: openStandalone }),
+      g.composerAction({
+        id: "live-voice.conversation",
+        title: t("语音接入当前会话", "Talk to this agent"),
+        icon: <icons.AudioLines className="size-4" />,
+        run: ({ sessionId }) => openConversation(sessionId),
+      }),
+      g.on("turn", (turn) => {
+        if (turn.sessionId === state.target?.id) void conversation?.turnEnded();
+      }),
+      g.on("needsInput", ({ session }) => {
+        if (session.id === state.target?.id) conversation?.waitingForInput();
+      }),
+    ];
     const shutdown = () => {
+      detachConversation();
       call?.end();
       call?.dispose();
       call = undefined;
-      update({ open: false, phase: "idle", muted: false, playbackBlocked: false, message: "" });
+      update({ open: false, target: undefined, phase: "idle", muted: false, playbackBlocked: false, message: "" });
     };
     window.addEventListener("pagehide", shutdown);
     return () => {

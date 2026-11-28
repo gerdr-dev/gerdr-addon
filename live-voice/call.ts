@@ -1,9 +1,12 @@
+import type { Commentary, LiveEvent } from "./delegation";
+
 export type CallIssue = "microphone" | "signaling" | "disconnected" | "server" | "unconfirmed";
 
 type CallOptions = {
   audio: HTMLAudioElement;
   exchange(sdp: string): Promise<string>;
   ready(): void;
+  event?(event: LiveEvent): void;
   playbackBlocked(blocked: boolean): void;
   warning(issue: CallIssue): void;
   ended(issue?: CallIssue): void;
@@ -153,7 +156,7 @@ export function openCall(options: CallOptions) {
       events = channel;
       channel.onmessage = ({ data }) => {
         if (abort.signal.aborted || typeof data !== "string") return;
-        let event: { type?: string } | null;
+        let event: LiveEvent | null;
         try {
           event = JSON.parse(data);
         } catch {
@@ -174,6 +177,8 @@ export function openCall(options: CallOptions) {
             else if (started) options.warning("server");
             else finish("server");
             break;
+          default:
+            if (event && started && !closing) options.event?.(event);
         }
       };
       channel.onclose = () => finish(closing ? "unconfirmed" : "disconnected");
@@ -199,6 +204,15 @@ export function openCall(options: CallOptions) {
     end,
     dispose,
     play,
+    speak(event: Commentary) {
+      if (started && !closing && events?.readyState === "open") {
+        try {
+          events.send(JSON.stringify(event));
+        } catch {
+          options.warning("disconnected");
+        }
+      }
+    },
     setMuted(on: boolean) {
       muted = on;
       microphone?.getAudioTracks().forEach((track) => (track.enabled = !on));
