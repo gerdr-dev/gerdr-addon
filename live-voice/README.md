@@ -1,0 +1,11 @@
+# Live voice
+
+Talk with an AI through SubHub. The shared waveform shows your microphone in blue and the AI’s voice in green, with four lines per side. You can speak while the AI is replying.
+
+![Live call with both voices active](screenshot.png)
+
+1. In **Settings → Add-ons → Live voice**, set the SubHub base URL and a SubHub API Key. The SubHub instance needs to serve `POST /v1/live/sessions` and route the key’s model to an OpenAI project with GPT-Live access. The default model is `gpt-live-1.1`. You can use a SubHub model alias.
+2. Open **Live voice** from the rail or the command palette, then select **Start call** and allow microphone access. In the phone drawer, the button is in the bottom row.
+3. Use **Mute** to silence the microphone or **Hang up** to end the call. Closing the window also ends it.
+
+SubHub establishes the call. WebRTC carries the microphone and speaker audio between your device and OpenAI.

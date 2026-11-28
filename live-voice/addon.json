@@ -1,0 +1,48 @@
+{
+  "name": "Live voice",
+  "version": "1.0.0",
+  "description": "Talk with AI in real time through SubHub. See both voices in one waveform.",
+  "icon": "icon.svg",
+  "screenshots": ["screenshot.png"],
+  "settings": [
+    {
+      "key": "baseUrl",
+      "title": "SubHub URL",
+      "type": "string",
+      "description": "The SubHub HTTPS base URL, with or without /v1."
+    },
+    {
+      "key": "apiKey",
+      "title": "SubHub API Key",
+      "type": "secret",
+      "description": "A SubHub API Key from a group that can access the Live model."
+    },
+    {
+      "key": "model",
+      "title": "Live model",
+      "type": "string",
+      "default": "gpt-live-1.1",
+      "description": "Use the model name available to your SubHub API Key, including any configured alias."
+    }
+  ],
+  "i18n": {
+    "zh": {
+      "name": "实时语音",
+      "description": "通过 SubHub 和 AI 实时通话，在一组波形中同时看见双方音量。",
+      "settings": {
+        "baseUrl": {
+          "title": "SubHub 地址",
+          "description": "SubHub 的 HTTPS 基础地址，末尾可带 /v1。"
+        },
+        "apiKey": {
+          "title": "SubHub API Key",
+          "description": "使用所属分组有权访问 Live 模型的 SubHub API Key。"
+        },
+        "model": {
+          "title": "通话模型",
+          "description": "填写下游 Key 可用的模型名，也支持配置好的模型别名。"
+        }
+      }
+    }
+  }
+}
