@@ -1,7 +1,7 @@
 /// <reference path="../gerdr.d.ts" />
 
 import { openCall, type CallIssue } from "./call";
-import { bindConversation } from "./delegation";
+import { bindConversation, liveProtocol, type LiveProtocol } from "./delegation";
 import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_WIDTH } from "./wave";
 
 const VOICE_INSTRUCTIONS = "Speak naturally and concisely in the caller’s language.";
@@ -111,9 +111,11 @@ export default defineAddon({
       motion = createWaveMotion();
       update({ phase: "connecting", muted: false, playbackBlocked: false, message: "" });
       let rejection = "";
+      let protocol: LiveProtocol = "openai";
       const target = state.target;
       if (target) {
         conversation = bindConversation({
+          protocol: () => protocol,
           send: (text) => g.actions.send(target.id, t("语音转写", "Voice transcript") + "\n" + text),
           reply: () => g.sessions.reply(target.id),
           speak: (event) => call?.speak(event),
@@ -143,7 +145,8 @@ export default defineAddon({
               rejection = explainStatus(response.status);
               throw new Error("SubHub rejected the call");
             }
-            const { transport } = response.json<{ transport?: { type?: string; sdp?: string } }>();
+            const { session, transport } = response.json<{ session?: { id?: string }; transport?: { type?: string; sdp?: string } }>();
+            protocol = liveProtocol(response.headers["x-subhub-live-protocol"], session?.id);
             if (transport?.type !== "webrtc" || typeof transport.sdp !== "string" || !transport.sdp.trim()) {
               throw new Error("Invalid WebRTC answer");
             }

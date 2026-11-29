@@ -1,3 +1,11 @@
+export type LiveProtocol = "openai" | "chatgpt";
+
+export function liveProtocol(header: string | undefined, sessionId: unknown): LiveProtocol {
+  if (header === "openai" || header === "chatgpt") return header;
+  // Older SubHub builds return the ChatGPT call ID as the session ID.
+  return typeof sessionId === "string" && sessionId.startsWith("rtc_") ? "chatgpt" : "openai";
+}
+
 export type LiveEvent = {
   type?: string;
   event_id?: string;
@@ -26,6 +34,7 @@ const TIMELINE_TOLERANCE_MS = 1_000;
 type Reply = { text: string; final: string; stopReason: string };
 
 type Options = {
+  protocol(): LiveProtocol;
   send(text: string): Promise<void>;
   reply(): Promise<Reply>;
   speak(event: Commentary): void;
@@ -138,7 +147,8 @@ export function bindConversation(options: Options) {
 
   function receive(event: LiveEvent) {
     if (disposed) return;
-    if (event.type === "delegation.created") {
+    if (options.protocol() === "chatgpt") {
+      if (event.type !== "delegation.created") return;
       const item = event.item;
       if (item?.type !== "delegation" || item.target !== "client" || !item.id || !firstEvent(item.id)) return;
       const text = Array.isArray(item.content)
