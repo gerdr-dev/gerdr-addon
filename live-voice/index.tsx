@@ -573,18 +573,14 @@ export default defineAddon({
           {/* Keep the audio element mounted when the dialog is minimized or Settings is opened. */}
           <audio ref={bindAudio} autoPlay playsInline />
           {!view.open && (view.phase === "connecting" || connected) && (
-            // A dark call pill, the same in light and dark themes: phone, the two voices, how long the call has run
+            // A dark call pill, the same in light and dark themes: the two voices and how long the call has run
             <button
               type="button"
-              className="fixed right-3 top-[calc(env(safe-area-inset-top)+6.5rem)] z-[45] flex h-11 items-center gap-2 rounded-full bg-zinc-900/90 py-1 pl-1 pr-3.5 text-white shadow-xl shadow-black/30 ring-1 ring-white/10 backdrop-blur-md transition active:scale-95 md:right-4 md:top-14"
+              className="fixed right-3 top-[calc(env(safe-area-inset-top)+6.5rem)] z-[45] flex h-11 items-center gap-2.5 rounded-full bg-zinc-900/90 py-1 pl-3.5 pr-3.5 text-white shadow-xl shadow-black/30 ring-1 ring-white/10 backdrop-blur-md transition active:scale-95 md:right-4 md:top-14"
               aria-label={restoreLabel}
               title={restoreLabel}
               onClick={() => setOpen(true)}
             >
-              <span className="relative grid size-9 shrink-0 place-items-center rounded-full bg-ok text-white">
-                {view.phase === "connecting" && <span aria-hidden="true" className="absolute inset-0 rounded-full bg-ok/60 animate-ping" />}
-                <icons.Phone className="relative size-4" />
-              </span>
               <span className="w-12 shrink-0">
                 <Wave connected={connected} compact />
               </span>
