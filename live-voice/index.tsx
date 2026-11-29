@@ -576,7 +576,7 @@ export default defineAddon({
             // A dark call pill, the same in light and dark themes: the two voices and how long the call has run
             <button
               type="button"
-              className="fixed right-3 top-[calc(env(safe-area-inset-top)+6.5rem)] z-[45] flex h-10 items-center gap-2 rounded-full bg-zinc-900/90 px-3.5 text-white shadow-xl shadow-black/30 ring-1 ring-white/10 backdrop-blur-md transition active:scale-95 md:right-4 md:top-14"
+              className="fixed right-3 top-[calc(env(safe-area-inset-top)+6.5rem)] z-[45] flex h-10 items-center gap-2 rounded-full bg-zinc-900/90 px-3.5 text-white shadow-lg shadow-black/40 backdrop-blur-md transition active:scale-95 md:right-4 md:top-14"
               aria-label={restoreLabel}
               title={restoreLabel}
               onClick={() => setOpen(true)}
