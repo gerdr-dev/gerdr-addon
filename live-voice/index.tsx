@@ -88,7 +88,7 @@ export default defineAddon({
     );
     const issues: Record<CallIssue, string> = {
       microphone: t("无法使用麦克风。请检查权限和输入设备。", "Couldn’t access the microphone. Check your permissions and input device."),
-      signaling: t("无法通过 SubHub 建立通话。请检查地址和网络。", "Couldn’t start the call through SubHub. Check the URL and network."),
+      signaling: t("无法建立通话。请检查 API 地址和网络。", "Couldn’t start the call. Check the API URL and network."),
       disconnected: t("语音连接已断开，可以重新拨打。", "The voice connection was lost. You can call again."),
       server: t("语音服务暂时遇到问题。", "The voice service encountered an error."),
       unconfirmed: t("已断开连接，语音服务未确认通话结束。", "Disconnected before the voice service confirmed the call ended."),
@@ -96,14 +96,14 @@ export default defineAddon({
 
     function explainStatus(status: number) {
       if (status === 401 || status === 403) {
-        return t("请检查 SubHub API Key 和分组的模型权限。", "Check your SubHub API Key and its group’s model access.");
+        return t("请检查 API Key，以及它能不能用这个模型。", "Check your API Key and whether it can use the model.");
       }
       if (status === 404) {
-        return t("此 SubHub 地址暂未提供实时语音接口。", "The live voice endpoint is unavailable at this SubHub URL.");
+        return t("这个 API 地址没有实时语音接口。", "This API URL has no live voice endpoint.");
       }
       return t(
-        `SubHub 建连失败（HTTP ${status}）。请检查通话模型和上游渠道。`,
-        `SubHub couldn’t start the call (HTTP ${status}). Check the Live model and upstream channel.`,
+        `建立通话失败（HTTP ${status}）。请检查通话模型和 API 地址。`,
+        `The call couldn’t start (HTTP ${status}). Check the Live model and the API URL.`,
       );
     }
 
@@ -117,7 +117,7 @@ export default defineAddon({
       const relaxed = g.settings.get<string>("pace") !== "normal";
       if (!base || !key) {
         update({
-          message: t("先在设置 → 扩展 → 实时语音中填写 SubHub 地址和 API Key。", "Set the SubHub URL and API Key in Settings → Add-ons → Live voice."),
+          message: t("先在设置 → 扩展 → 实时语音中填写 API 地址和 API Key。", "Set the API URL and API Key in Settings → Add-ons → Live voice."),
         });
         return;
       }
@@ -132,7 +132,7 @@ export default defineAddon({
         url.pathname = `${prefix}/v1/live/sessions`;
         endpoint = url.href;
       } catch {
-        update({ message: t("请在实时语音设置中填写有效的 SubHub HTTPS 地址。", "Enter a valid SubHub HTTPS URL in Live voice settings.") });
+        update({ message: t("请在实时语音设置中填写有效的 HTTPS API 地址。", "Enter a valid HTTPS API URL in Live voice settings.") });
         return;
       }
 
@@ -258,7 +258,7 @@ export default defineAddon({
             });
             if (response.status !== 201) {
               rejection = explainStatus(response.status);
-              throw new Error("SubHub rejected the call");
+              throw new Error("The API rejected the call");
             }
             const { session, transport } = response.json<{ session?: { id?: string }; transport?: { type?: string; sdp?: string } }>();
             protocol = liveProtocol(response.headers["x-subhub-live-protocol"], session?.id);
@@ -743,7 +743,33 @@ export default defineAddon({
       );
     }
 
+    // The form without homeSession / homeSessions: which conversation a call goes to is a panel's to keep (Superagent's
+    // chats), not something to pick by pasting a session id. Still declared in addon.json, for `gerdr addon config`
+    function Settings({ Field, values }: { Field: any; values: Record<string, unknown> }) {
+      const home = String(values.homeSession ?? "").trim();
+      const known = home ? g.state().sessions.find((s) => s.id === home) : undefined;
+      return (
+        <div className="space-y-2.5">
+          <Field name="baseUrl" />
+          <Field name="apiKey" />
+          <Field name="model" />
+          <Field name="voice" />
+          <Field name="pace" />
+          <Field name="brief" />
+          <div className="text-[11px] text-muted-foreground">
+            {home
+              ? t(
+                  `侧栏「实时语音」打给：${known?.title || "面板选好的会话"}。由面板自动选（Superagent：你最近聊过的聊天会话），不用设置。`,
+                  `The sidebar call goes to: ${known?.title || "the conversation a panel picked"}. A panel picks it (Superagent: the chat you talked in last); nothing to set.`,
+                )
+              : t("侧栏「实时语音」是不接 agent 的独立通话。装了 Superagent 面板时，会自动接到你最近聊过的聊天会话。", "The sidebar call is a standalone call. With the Superagent panel it goes to the chat you talked in last.")}
+          </div>
+        </div>
+      );
+    }
+
     const offs = [
+      g.slot("settings", Settings),
       g.slot("overlay", CallDialog),
       g.slot("railButton", RailButton),
       g.command({ id: "live-voice.open", title, run: openStandalone }),
