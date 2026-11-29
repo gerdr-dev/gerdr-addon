@@ -4,6 +4,7 @@ import { openCall, type CallIssue } from "./call";
 import { bindConversation, liveProtocol, type LiveProtocol } from "./delegation";
 import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_WIDTH } from "./wave";
 
+const RELAXED_PACE = "Speak naturally at about 90 percent of your usual conversational speed. Keep your usual short pauses and avoid stretching words.";
 const VOICE_INSTRUCTIONS = "Speak naturally and concisely in the caller’s language.";
 const CONVERSATION_INSTRUCTIONS = [
   VOICE_INSTRUCTIONS,
@@ -33,6 +34,7 @@ export default defineAddon({
       message: "",
     };
     let call: ReturnType<typeof openCall> | undefined;
+    let audioElement: HTMLAudioElement | null = null;
     let motion = createWaveMotion();
     let conversation: ReturnType<typeof bindConversation> | undefined;
     let closeVoiceReplies: (() => void) | undefined;
@@ -84,6 +86,9 @@ export default defineAddon({
       const base = g.settings.get<string>("baseUrl")?.trim() ?? "";
       const key = g.settings.get<string>("apiKey")?.trim() ?? "";
       const model = g.settings.get<string>("model")?.trim() || "gpt-live-1.1";
+      const [voiceChannel, voiceName] = (g.settings.get<string>("voice") ?? "auto").split(":");
+      const voice = voiceChannel === "chatgpt" || voiceChannel === "openai" ? voiceName : undefined;
+      const relaxed = g.settings.get<string>("pace") !== "normal";
       if (!base || !key) {
         update({
           message: t("先在设置 → 扩展 → 实时语音中填写 SubHub 地址和 API Key。", "Set the SubHub URL and API Key in Settings → Add-ons → Live voice."),
@@ -113,6 +118,7 @@ export default defineAddon({
       motion = createWaveMotion();
       update({ phase: "connecting", muted: false, playbackBlocked: false, message: "" });
       let rejection = "";
+      let routingMessage = "";
       let protocol: LiveProtocol = "openai";
       const target = state.target;
       if (target) {
@@ -156,7 +162,8 @@ export default defineAddon({
               body: {
                 session: {
                   model,
-                  instructions: target ? CONVERSATION_INSTRUCTIONS : VOICE_INSTRUCTIONS,
+                  instructions: [target ? CONVERSATION_INSTRUCTIONS : VOICE_INSTRUCTIONS, relaxed ? RELAXED_PACE : ""].filter(Boolean).join(" "),
+                  ...(voice && { audio: { output: { voice } } }),
                   ...(target && { delegation: { type: "client", acknowledgement_delay_ms: 500 } }),
                 },
                 transport: { type: "webrtc", sdp },
@@ -168,12 +175,19 @@ export default defineAddon({
             }
             const { session, transport } = response.json<{ session?: { id?: string }; transport?: { type?: string; sdp?: string } }>();
             protocol = liveProtocol(response.headers["x-subhub-live-protocol"], session?.id);
+            if (voice && voiceChannel !== protocol) {
+              const channel = protocol === "chatgpt" ? "ChatGPT" : "OpenAI API";
+              routingMessage = t(
+                `本次通话走 ${channel} 通道。请在语音设置里选对应通道的音色，下次拨号生效。`,
+                `This call uses the ${channel} channel. Choose a voice for that channel in Voice settings for your next call.`,
+              );
+            }
             if (transport?.type !== "webrtc" || typeof transport.sdp !== "string" || !transport.sdp.trim()) {
               throw new Error("Invalid WebRTC answer");
             }
             return transport.sdp;
           },
-          ready: () => update({ phase: "connected" }),
+          ready: () => update({ phase: "connected", message: routingMessage }),
           event: conversation?.receive,
           playbackBlocked: (blocked) => update({ playbackBlocked: blocked }),
           warning: (issue) => update({ message: issues[issue] }),
@@ -184,6 +198,7 @@ export default defineAddon({
             if (message && !state.open) void g.notify(message, { level: "error" });
             update({
               phase: "idle",
+              open: !!issue && state.open,
               muted: false,
               playbackBlocked: false,
               message,
@@ -209,18 +224,33 @@ export default defineAddon({
         return;
       }
       const target = g.state().sessions.find((session) => session.id === sessionId);
-      if (target) update({ open: true, target, message: "" });
+      if (!target) return;
+      update({ open: true, target, message: "" });
+      dial();
     }
 
     function openStandalone() {
-      if (state.phase === "idle") update({ open: true, target: undefined, message: "" });
-      else update({ open: true });
+      if (state.phase !== "idle") {
+        setOpen(true);
+        return;
+      }
+      update({ open: true, target: undefined, message: "" });
+      dial();
+    }
+
+    function dial() {
+      if (audioElement) start(audioElement);
+    }
+
+    function bindAudio(element: HTMLAudioElement | null) {
+      audioElement = element;
+      if (element && state.open && state.phase === "idle" && !state.message) dial();
     }
 
     function hangUp() {
       if (!call || state.phase === "closing") return;
       detachConversation();
-      update({ phase: "closing", playbackBlocked: false, message: "" });
+      update({ phase: "closing", open: false, playbackBlocked: false, message: "" });
       call.end();
     }
 
@@ -278,7 +308,6 @@ export default defineAddon({
 
     function CallDialog() {
       const view = useView();
-      const audio = useRef<HTMLAudioElement | null>(null);
       const connected = view.phase === "connected";
       const active = view.phase !== "idle";
       const restoreLabel = t("恢复实时语音通话", "Restore live voice call");
@@ -294,8 +323,8 @@ export default defineAddon({
       return (
         <>
           {/* Keep the audio element mounted when the dialog is minimized or Settings is opened. */}
-          <audio ref={audio} autoPlay playsInline />
-          {!view.open && active && (
+          <audio ref={bindAudio} autoPlay playsInline />
+          {!view.open && (view.phase === "connecting" || connected) && (
             <button
               type="button"
               className="fixed right-3 top-[calc(env(safe-area-inset-top)+6.5rem)] z-[45] grid size-11 place-items-center rounded-full border bg-background/95 px-1.5 shadow-lg md:right-4 md:top-14"
@@ -359,14 +388,9 @@ export default defineAddon({
 
               <div className="flex flex-wrap justify-center gap-2">
                 {view.phase === "idle" ? (
-                  <ui.Button
-                    className="min-w-32 rounded-full"
-                    onClick={() => {
-                      if (audio.current) start(audio.current);
-                    }}
-                  >
+                  <ui.Button className="min-w-32 rounded-full" onClick={dial}>
                     <icons.Phone className="size-4" />
-                    {t("开始通话", "Start call")}
+                    {view.message ? t("重试", "Retry") : t("开始通话", "Start call")}
                   </ui.Button>
                 ) : (
                   <>

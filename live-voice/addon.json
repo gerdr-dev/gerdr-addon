@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call through SubHub. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": ["screenshot.png"],
@@ -23,6 +23,94 @@
       "type": "string",
       "default": "gpt-live-1.1",
       "description": "Use the model name available to your SubHub API Key, including any configured alias."
+    },
+    {
+      "key": "voice",
+      "title": "Voice",
+      "type": "select",
+      "default": "auto",
+      "required": true,
+      "description": "Choose a voice for the channel your SubHub model uses. Applies to the next call.",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Use the channel default"
+        },
+        {
+          "value": "chatgpt:cove",
+          "label": "Cove · ChatGPT"
+        },
+        {
+          "value": "chatgpt:juniper",
+          "label": "Juniper · ChatGPT"
+        },
+        {
+          "value": "chatgpt:maple",
+          "label": "Maple · ChatGPT"
+        },
+        {
+          "value": "chatgpt:spruce",
+          "label": "Spruce · ChatGPT"
+        },
+        {
+          "value": "chatgpt:ember",
+          "label": "Ember · ChatGPT"
+        },
+        {
+          "value": "chatgpt:vale",
+          "label": "Vale · ChatGPT"
+        },
+        {
+          "value": "chatgpt:breeze",
+          "label": "Breeze · ChatGPT"
+        },
+        {
+          "value": "chatgpt:arbor",
+          "label": "Arbor · ChatGPT"
+        },
+        {
+          "value": "chatgpt:sol",
+          "label": "Sol · ChatGPT"
+        },
+        {
+          "value": "openai:marin",
+          "label": "Marin · OpenAI API"
+        },
+        {
+          "value": "openai:cedar",
+          "label": "Cedar · OpenAI API"
+        },
+        {
+          "value": "openai:alloy",
+          "label": "Alloy · OpenAI API"
+        },
+        {
+          "value": "openai:coral",
+          "label": "Coral · OpenAI API"
+        },
+        {
+          "value": "openai:sage",
+          "label": "Sage · OpenAI API"
+        }
+      ]
+    },
+    {
+      "key": "pace",
+      "title": "Speaking pace",
+      "type": "select",
+      "default": "relaxed",
+      "required": true,
+      "description": "Guides the model’s delivery starting with the next call. The actual pace can vary.",
+      "options": [
+        {
+          "value": "relaxed",
+          "label": "Slightly slower (about 0.9×)"
+        },
+        {
+          "value": "normal",
+          "label": "Normal"
+        }
+      ]
     }
   ],
   "i18n": {
@@ -41,6 +129,21 @@
         "model": {
           "title": "通话模型",
           "description": "填写下游 Key 可用的模型名，也支持配置好的模型别名。"
+        },
+        "voice": {
+          "title": "通话音色",
+          "description": "选择和 SubHub 路由相符的音色，下次通话生效。",
+          "options": {
+            "auto": "使用通道默认音色"
+          }
+        },
+        "pace": {
+          "title": "播报语速",
+          "description": "下次拨号时引导模型调整节奏。实际语速会随内容变化。",
+          "options": {
+            "relaxed": "稍慢（约 0.9 倍）",
+            "normal": "普通"
+          }
         }
       }
     }
