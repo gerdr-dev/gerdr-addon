@@ -32,7 +32,7 @@ const HOME_INSTRUCTIONS = [
 ].join(" ");
 
 /** How much of the conversation's last reply goes with a call to a home session. */
-const RECENT_CHARS = 1500;
+const RECENT_CHARS = 600;
 
 // The caller asking to end the call, in English or Chinese. Not plain "bye" / 再见: they come up in practice too.
 const HANG_UP_WORDS = /\b(hang (it )?up|end (the|this) call)\b|挂(了|断|掉|电话)|结束通话/i;
@@ -155,7 +155,7 @@ export default defineAddon({
           target ? (target.home ? HOME_INSTRUCTIONS : CONVERSATION_INSTRUCTIONS) : VOICE_INSTRUCTIONS,
           relaxed ? RELAXED_PACE : "",
           brief ? "Briefing from the caller’s assistant (follow it):\n" + brief : "",
-          recent ? "Where this conversation left off (the assistant’s last reply in it, for context; carry on from it if the caller does):\n" + recent : "",
+          recent ? "Where this conversation left off (the assistant’s last reply in it). Background only: don’t bring it up or summarize it; use it if the caller picks that topic up:\n" + recent : "",
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -278,7 +278,11 @@ export default defineAddon({
             update({ phase: "connected", connectedAt: Date.now(), message: routingMessage });
             endInApp ??= g.call?.begin({ title: t("Gerdr 通话中", "Gerdr call in progress"), onHangUp: hangUp });
             if (protocol !== "chatgpt" || !context) return;
-            for (const text of voiceFrames(context)) {
+            // Appended context is something the ChatGPT channel's model answers: with it, the model started talking ~0.4 s
+            // after connecting, before the caller said a word, often about the last reply (2026-11-29, 7 of 9 calls; none
+            // of the calls before it). Framed as background, and told to wait for the caller, at both ends
+            const quiet = "[Background for this call, not a message from the caller. Don’t reply to it or speak yet: wait silently until the caller speaks first, then answer only what they say.]";
+            for (const text of voiceFrames(`${quiet}\n\n${context}\n\n${quiet}`)) {
               call?.speak({ type: "session.context.append", channel: "commentary", content: [{ type: "input_text", text }] });
             }
           },
