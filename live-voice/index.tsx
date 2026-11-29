@@ -3,7 +3,7 @@
 import { openCall, type CallIssue } from "./call";
 import { bindConversation, liveProtocol, voiceFrames, type LiveProtocol } from "./delegation";
 import { recordEvents } from "./diagnostics";
-import { recordTranscript } from "./transcript";
+import { recordTranscript, type Turn } from "./transcript";
 import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_WIDTH } from "./wave";
 
 const RELAXED_PACE = "Speak naturally at about 90 percent of your usual conversational speed. Keep your usual short pauses and avoid stretching words.";
@@ -156,7 +156,17 @@ export default defineAddon({
         ]
           .filter(Boolean)
           .join("\n\n");
-      const transcript = target?.home ? recordTranscript() : undefined;
+      // Gerdr that draws call turns as bubbles (voiceTurn): each turn shows in the conversation as it ends and rides
+      // along with the next message the agent gets; without it the whole call goes in one message after hanging up.
+      const voiceTurn = (g.sessions as any).voiceTurn as
+        | ((sessionId: string, turn: { role: "user" | "assistant"; text: string; turn: string; call?: string }) => Promise<void>)
+        | undefined;
+      const live = target?.home && voiceTurn ? { sessionId: target.id, call: `call_${Date.now().toString(36)}`, post: voiceTurn } : undefined;
+      const postTurn = (turn: Turn) => {
+        if (!live) return;
+        void live.post(live.sessionId, { role: turn.who === "caller" ? "user" : "assistant", text: turn.text, turn: turn.id, call: live.call }).catch(() => {});
+      };
+      const transcript = target?.home ? recordTranscript({ onTurn: live ? postTurn : undefined }) : undefined;
       // The ChatGPT channel takes the session's instructions but its voice model doesn't follow them (asked the
       // caller's name with the name in the briefing: "I don't know your name yet", 2026-11-29). Context appended on
       // the data channel once the call is up is what it reads, so the briefing and recent reply go there as well.
@@ -181,7 +191,12 @@ export default defineAddon({
       if (target) {
         conversation = bindConversation({
           protocol: () => protocol,
-          send: (text) => g.actions.send(target.id, t("语音转写", "Voice transcript") + "\n" + text, { markSource: true }),
+          send: (text) =>
+            g.actions.send(target.id, t("语音转写", "Voice transcript") + "\n" + text, {
+              markSource: true,
+              // the bubble above already shows what was said: fold the request to one line
+              ...(live && { fold: t("转给你：", "Passed on: ") + [...text].slice(0, 40).join("") }),
+            } as any),
           reply: () => g.sessions.reply(target.id),
           speak: (event) => call?.speak(event) ?? false,
           missingTranscript: t("没收到这次请求的转写，请让用户再说一次。", "No transcript arrived for that request. Ask the caller to repeat it."),
@@ -269,7 +284,10 @@ export default defineAddon({
                 .emit({ kind: "call.events", title: `${summary.protocol} call, ${summary.seconds}s`, data: summary })
                 .catch(() => {});
             }
-            if (target && transcript) deliverTranscript(target.id, transcript);
+            if (target && transcript) {
+              if (live) endLiveCall(live, transcript, postTurn);
+              else deliverTranscript(target.id, transcript);
+            }
             detachConversation();
             call = undefined;
             const message = issue ? rejection || issues[issue] : "";
@@ -287,6 +305,25 @@ export default defineAddon({
         detachConversation();
         update({ phase: "idle", message: unsupported });
       }
+    }
+
+    /**
+     * After a call shown live: the turns cut off by hanging up go up too, then one short folded message lets the agent
+     * act on the call (the bubbles ride along with it), only when the caller said something it hasn't acted on.
+     */
+    function endLiveCall(live: { sessionId: string }, transcript: ReturnType<typeof recordTranscript>, postTurn: (turn: Turn) => void) {
+      transcript.unfinished().forEach(postTurn);
+      if (!transcript.callerSpoke()) return;
+      const text = t(
+        "[通话结束] 刚挂断。上面是这通电话里说的话；转给过你的已经处理过，不用再做一遍。",
+        "[Call ended] The call above just ended. Requests already passed on to you were handled; don't act on them twice.",
+      );
+      // A moment for the last turns to land before the message they ride on
+      setTimeout(() => {
+        g.actions.send(live.sessionId, text, { markSource: true, fold: t("通话结束", "Call ended") } as any).catch(() =>
+          g.notify(t("没能通知会话通话结束了。", "Couldn’t tell the conversation the call ended."), { level: "error" }),
+        );
+      }, 800);
     }
 
     /** After a call to the home session: what was said goes to the assistant, which decides what to do with it. */

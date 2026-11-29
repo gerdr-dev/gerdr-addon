@@ -10,10 +10,13 @@ const MAX_CHARS = 12_000;
  * and a delegation names the caller's turn it came from (user_bidi_turn_id): those are used when they come.
  * Otherwise (the OpenAI channel) any "...transcript...delta" counts. Types seen are kept to explain an empty transcript.
  */
-export function recordTranscript() {
+export type Turn = { id: string; who: Line["who"]; text: string };
+
+/** onTurn: each turn as it ends (turn.done), for showing the call live in the conversation. */
+export function recordTranscript(options: { onTurn?(turn: Turn): void } = {}) {
   const lines: Line[] = [];
   // ChatGPT channel: whole turns in order, and which caller turns were delegated
-  const turns: (Line & { id: string })[] = [];
+  const turns: (Line & { id: string; done?: boolean })[] = [];
   const delegatedTurns = new Set<string>();
   const seen = new Set<string>();
   const types = new Set<string>();
@@ -42,10 +45,15 @@ export function recordTranscript() {
       if (!turn || typeof turn.id !== "string" || (turn.role !== "user" && turn.role !== "assistant")) return;
       const text = typeof turn.transcript === "string" ? turn.transcript : "";
       const known = turns.find((t) => t.id === turn.id);
-      if (known) {
-        if (type === "turn.done") known.text = text;
-      } else {
-        turns.push({ id: turn.id, who: turn.role === "user" ? "caller" : "ai", text });
+      let entry = known;
+      if (!entry) {
+        entry = { id: turn.id, who: turn.role === "user" ? "caller" : "ai", text };
+        turns.push(entry);
+      }
+      if (type === "turn.done") {
+        entry.text = text;
+        entry.done = true;
+        if (text.trim()) options.onTurn?.({ id: entry.id, who: entry.who, text: text.trim() });
       }
       return;
     }
@@ -85,6 +93,14 @@ export function recordTranscript() {
       return `${labels.header.replace("{minutes}", String(minutes))}\n${labels.note}\n\n${body}`;
     },
     empty: () => lines.length === 0 && turns.length === 0,
+    /** Turns cut off by hanging up (no turn.done): what was said of them so far. */
+    unfinished: (): Turn[] =>
+      turns.filter((t) => !t.done && t.text.trim()).map((t) => ({ id: t.id, who: t.who, text: t.text.trim() })),
+    /** Whether the caller said something that wasn't delegated (the agent hasn't acted on it). */
+    callerSpoke: () =>
+      turns.length
+        ? turns.some((t) => t.who === "caller" && t.text.trim() && !delegatedTurns.has(t.id))
+        : lines.some((l) => l.who === "caller" && !l.delegated && l.text.trim()),
     seconds: () => Math.round((Date.now() - startedAt) / 1000),
     types: () => [...types].join(", "),
   };
