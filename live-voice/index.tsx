@@ -143,11 +143,12 @@ export default defineAddon({
       let routingMessage = "";
       let protocol: LiveProtocol = "openai";
       const target = state.target;
-      // About the caller, so it goes with every call, standalone ones too
-      const brief = (g.settings.get<string>("brief") ?? "").trim();
+      // About the caller, so it goes with every call, standalone ones too. Kept per project ("scope": "project"): the
+      // project of the conversation called (forSession), else the project on screen
+      let brief = (g.settings.get<string>("brief") ?? "").trim();
       // Where the conversation left off (its agent's last reply): the voice model can't look it up, so a call that
       // picks up a typed chat starts knowing what it was about. Read as the call is set up, no extra agent turn
-      const instructions = (recent: string) =>
+      const instructions = (recent: string, brief: string) =>
         [
           target ? AGENT_INSTRUCTIONS : VOICE_INSTRUCTIONS,
           relaxed ? RELAXED_PACE : "",
@@ -239,14 +240,16 @@ export default defineAddon({
           audio,
           async exchange(sdp) {
             const recent = target ? await recentConversation(target.id) : "";
-            context = instructions(recent);
+            const forSession = (g.settings as any).forSession as ((id: string) => Promise<Record<string, unknown>>) | undefined;
+            if (target && forSession) brief = String((await forSession(target.id).catch(() => ({}) as Record<string, unknown>)).brief ?? brief).trim();
+            context = instructions(recent, brief);
             const response = await g.fetch(endpoint, {
               method: "POST",
               headers: { Authorization: `Bearer ${key}` },
               body: {
                 session: {
                   model,
-                  instructions: instructions(recent),
+                  instructions: instructions(recent, brief),
                   ...(voice && { audio: { output: { voice } } }),
                   ...(target && { delegation: { type: "client", acknowledgement_delay_ms: 500 } }),
                 },

@@ -39,6 +39,8 @@ Otherwise:
 
 ## Keeping the voice model's long-term memory
 
+- It is kept per Gerdr project: a call uses the memory of the project of the conversation it goes to. `gerdr addon
+  config live-voice` reads and writes the project you work in (printed as `project`), which is the right one.
 - Read it first: `gerdr addon config live-voice` (the `brief` value). Calls to other conversations may have changed it.
 - Write it in English (the voice model reads it), at most 1500 characters; drop the oldest lines first.
 - Sections, kept in this order:
