@@ -6,12 +6,6 @@ import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_
 
 const RELAXED_PACE = "Speak naturally at about 90 percent of your usual conversational speed. Keep your usual short pauses and avoid stretching words.";
 const VOICE_INSTRUCTIONS = "Speak naturally and concisely in the caller’s language.";
-const ENGLISH_PRACTICE_INSTRUCTIONS = [
-  "You are a friendly English conversation partner. Speak clear, natural English and adapt to the caller’s level.",
-  "Keep the conversation moving with short replies and one question at a time. If a correction would help, offer one brief, natural rephrasing and continue the conversation.",
-  "Keep coaching and conversation within this call.",
-].join(" ");
-const ENGLISH_PRACTICE_OPENING = "Start speaking now. Open with one easy question in English about the caller’s day or interests. Ask the question directly, then pause to listen.";
 const CONVERSATION_INSTRUCTIONS = [
   VOICE_INSTRUCTIONS,
   "You are the voice interface to the caller’s existing Gerdr agent conversation.",
@@ -30,12 +24,10 @@ export default defineAddon({
     const zh = g.locale() === "zh";
     const t = (chinese: string, english: string) => (zh ? chinese : english);
     const title = t("实时语音", "Live voice");
-    const practiceTitle = t("英语陪练", "English practice");
 
     let state = {
       open: false,
       target: undefined as { id: string; title: string; cwd: string } | undefined,
-      englishPractice: false,
       phase: "idle" as Phase,
       muted: false,
       playbackBlocked: false,
@@ -128,8 +120,7 @@ export default defineAddon({
       let rejection = "";
       let routingMessage = "";
       let protocol: LiveProtocol = "openai";
-      const { target, englishPractice } = state;
-      const instructions = target ? CONVERSATION_INSTRUCTIONS : englishPractice ? ENGLISH_PRACTICE_INSTRUCTIONS : VOICE_INSTRUCTIONS;
+      const target = state.target;
       if (target) {
         conversation = bindConversation({
           protocol: () => protocol,
@@ -171,7 +162,7 @@ export default defineAddon({
               body: {
                 session: {
                   model,
-                  instructions: relaxed ? `${instructions} ${RELAXED_PACE}` : instructions,
+                  instructions: [target ? CONVERSATION_INSTRUCTIONS : VOICE_INSTRUCTIONS, relaxed ? RELAXED_PACE : ""].filter(Boolean).join(" "),
                   ...(voice && { audio: { output: { voice } } }),
                   ...(target && { delegation: { type: "client", acknowledgement_delay_ms: 500 } }),
                 },
@@ -196,15 +187,7 @@ export default defineAddon({
             }
             return transport.sdp;
           },
-          ready() {
-            update({ phase: "connected", message: routingMessage });
-            if (!englishPractice) return;
-            call?.speak(
-              protocol === "chatgpt"
-                ? { type: "session.context.append", content: [{ type: "input_text", text: ENGLISH_PRACTICE_OPENING }] }
-                : { type: "session.instructions.append", event_id: "gerdr_voice_opening", delegation_id: null, content: ENGLISH_PRACTICE_OPENING },
-            );
-          },
+          ready: () => update({ phase: "connected", message: routingMessage }),
           event: conversation?.receive,
           playbackBlocked: (blocked) => update({ playbackBlocked: blocked }),
           warning: (issue) => update({ message: issues[issue] }),
@@ -242,7 +225,7 @@ export default defineAddon({
       }
       const target = g.state().sessions.find((session) => session.id === sessionId);
       if (!target) return;
-      update({ open: true, target, englishPractice: false, message: "" });
+      update({ open: true, target, message: "" });
       dial();
     }
 
@@ -251,7 +234,7 @@ export default defineAddon({
         setOpen(true);
         return;
       }
-      update({ open: true, target: undefined, englishPractice: g.settings.get<string>("standaloneMode") === "english", message: "" });
+      update({ open: true, target: undefined, message: "" });
       dial();
     }
 
@@ -366,7 +349,7 @@ export default defineAddon({
                 </button>
               )}
               <ui.DialogHeader className="items-center gap-1 px-5 text-center sm:text-center">
-                <ui.DialogTitle>{view.englishPractice ? practiceTitle : title}</ui.DialogTitle>
+                <ui.DialogTitle>{title}</ui.DialogTitle>
                 <ui.DialogDescription className="flex items-center justify-center gap-1.5">
                   <span className={ui.cn("size-1.5 rounded-full", connected ? "bg-ok" : view.phase === "idle" ? "bg-muted-foreground" : "bg-warn")} />
                   <span role="status">{status}</span>
