@@ -9,7 +9,8 @@ const CONVERSATION_INSTRUCTIONS = [
   VOICE_INSTRUCTIONS,
   "You are the voice interface to the caller’s existing Gerdr agent conversation.",
   "Delegate substantive requests, questions about their work, and follow-up instructions to the client. The existing agent has the conversation history and handles all tools and work.",
-  "Wait for the client’s result when the request depends on that agent. Keep brief natural acknowledgements, and never claim the agent started or finished work before receiving confirmation.",
+  "The live service acknowledges delegated requests. Avoid repeating that acknowledgment. Use silent work updates as context when the caller asks about progress. Never claim the agent started or finished work before receiving confirmation.",
+  "When the coding agent is waiting for the caller, ask the caller to respond in Gerdr before the agent can continue. Repeat the question if provided, and never answer it yourself.",
   "Read back results in your own concise words. If the client says it did not catch the request, ask the caller to repeat it.",
 ].join(" ");
 
@@ -120,13 +121,30 @@ export default defineAddon({
           send: (text) => g.actions.send(target.id, t("语音转写", "Voice transcript") + "\n" + text, { markSource: true }),
           reply: () => g.sessions.reply(target.id),
           speak: (event) => call?.speak(event) ?? false,
-          accepted: t("指令已送达原会话。", "The Gerdr conversation has received the request."),
           missingTranscript: t("没收到这次请求的转写，请让用户再说一次。", "No transcript arrived for that request. Ask the caller to repeat it."),
           sendFailed: t("无法确认指令已送达原会话。", "Delivery of the request to the Gerdr conversation could not be confirmed."),
           replyUnavailable: t("未收到可播报的回复，请查看原会话。", "No reply is available to read aloud. Check the Gerdr conversation."),
-          needsInput: t("Agent 正在原会话等待你处理。", "The agent is waiting for your input in the Gerdr conversation."),
+          needsInput: t(
+            "Agent 正等你在 Gerdr 的原会话回答，收到回答才能继续。",
+            "The coding agent is waiting for your answer in Gerdr before it can continue.",
+          ),
         });
-        closeVoiceReplies = g.sessions.voiceReplies?.(target.id, conversation.report);
+        const binding = conversation;
+        closeVoiceReplies = g.sessions.voiceReplies?.(target.id, (reply) => {
+          switch (reply.kind) {
+            case "progress":
+              if (reply.text) binding.progress(reply.text);
+              break;
+            case "waiting":
+              binding.waitingForInput(reply.text);
+              break;
+            case "done":
+              binding.turnEnded();
+              break;
+            default:
+              if (reply.text) binding.report({ text: reply.text, final: reply.final });
+          }
+        });
       }
       try {
         call = openCall({
@@ -139,7 +157,7 @@ export default defineAddon({
                 session: {
                   model,
                   instructions: target ? CONVERSATION_INSTRUCTIONS : VOICE_INSTRUCTIONS,
-                  ...(target && { delegation: { type: "client" } }),
+                  ...(target && { delegation: { type: "client", acknowledgement_delay_ms: 500 } }),
                 },
                 transport: { type: "webrtc", sdp },
               },
@@ -418,7 +436,7 @@ export default defineAddon({
         if (turn.sessionId === state.target?.id) void conversation?.turnEnded();
       }),
       g.on("needsInput", ({ session }) => {
-        if (session.id === state.target?.id) conversation?.waitingForInput();
+        if (!g.sessions.voiceReplies && session.id === state.target?.id) conversation?.waitingForInput();
       }),
     ];
     const shutdown = () => {

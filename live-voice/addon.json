@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call through SubHub. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": ["screenshot.png"],

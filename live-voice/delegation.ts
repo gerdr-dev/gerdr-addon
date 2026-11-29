@@ -22,15 +22,18 @@ export type LiveEvent = {
 };
 
 export type Commentary =
-  | { type: "session.commentary.append"; event_id: string; delegation_id: string | null; content: string }
-  | { type: "session.context.append"; channel: "speakable"; content: { type: "input_text"; text: string }[] }
-  | { type: "delegation.context.append"; delegation_item_id: string; channel: "speakable"; content: { type: "input_text"; text: string }[] };
+  | { type: "session.commentary.append" | "session.thinking.append"; event_id: string; delegation_id: string | null; content: string }
+  | { type: "session.context.append"; channel: "speakable" | "commentary"; content: { type: "input_text"; text: string }[] }
+  | { type: "delegation.context.append"; delegation_item_id: string; channel: "speakable" | "commentary"; content: { type: "input_text"; text: string }[] };
 
 type Request = { source: "public"; id: string; cutoff: number; deadline: number } | { source: "codex"; id: string; text: string };
 
 const SETTLE_MS = 650;
 const MAX_WAIT_MS = 2_500;
 const TIMELINE_TOLERANCE_MS = 1_000;
+const PROGRESS_INTERVAL_MS = 18_000;
+const INITIAL_PROGRESS_DELAY_MS = 1_500;
+const VOICE_FRAME_BYTES = 500;
 
 type Reply = { text: string; final: string; stopReason: string };
 
@@ -39,23 +42,22 @@ type Options = {
   send(text: string): Promise<void>;
   reply(): Promise<Reply>;
   speak(event: Commentary): boolean;
-  accepted?: string;
   missingTranscript: string;
   sendFailed: string;
   replyUnavailable: string;
   needsInput: string;
 };
 
-function shortSpokenResult(text: string) {
-  // The byte cap also bounds tokens, including for text with unusually dense tokenization.
+/** Each event carries at most 500 bytes. Keep UTF-8 characters intact across frames. */
+export function* voiceFrames(text: string) {
   const bytes = new TextEncoder().encode(text);
-  if (bytes.length <= 430) return text;
-  return (
-    new TextDecoder()
-      .decode(bytes.subarray(0, 430))
-      .replace(/\uFFFD$/, "")
-      .trimEnd() + "…"
-  );
+  const decoder = new TextDecoder();
+  for (let start = 0; start < bytes.length;) {
+    let end = Math.min(start + VOICE_FRAME_BYTES, bytes.length);
+    while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+    yield decoder.decode(bytes.subarray(start, end));
+    start = end;
+  }
 }
 
 export function bindConversation(options: Options) {
@@ -70,9 +72,32 @@ export function bindConversation(options: Options) {
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let eventNumber = 0;
+  let progressTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingProgress: { request: Request; text: string } | undefined;
+  let lastProgressAt = -Infinity;
+  let requestStartedAt = 0;
+
+  function sendVoice(request: Request | undefined, content: string, speakable: boolean) {
+    if (disposed) return false;
+    if (options.protocol() === "chatgpt") {
+      const parts = [{ type: "input_text" as const, text: content }];
+      const channel = speakable ? "speakable" : "commentary";
+      return options.speak(
+        request
+          ? { type: "delegation.context.append", delegation_item_id: request.id, channel, content: parts }
+          : { type: "session.context.append", channel, content: parts },
+      );
+    }
+    return options.speak({
+      type: speakable ? "session.commentary.append" : "session.thinking.append",
+      event_id: `gerdr_voice_${++eventNumber}`,
+      delegation_id: request?.id ?? null,
+      content,
+    });
+  }
 
   function speak(request: Request | undefined, text: string, final = false) {
-    const content = shortSpokenResult(text.trim());
+    const content = text.trim();
     if (disposed || !content) return;
     const previous = request ? spoken.get(request) : undefined;
     const normalized = content.replace(/[\p{P}\s]+/gu, "").toLowerCase();
@@ -80,21 +105,34 @@ export function bindConversation(options: Options) {
       if (final) previous.final = true;
       return;
     }
-    let event: Commentary;
-    if (options.protocol() === "chatgpt") {
-      const parts = [{ type: "input_text" as const, text: content }];
-      event = request
-        ? { type: "delegation.context.append", delegation_item_id: request.id, channel: "speakable", content: parts }
-        : { type: "session.context.append", channel: "speakable", content: parts };
-    } else {
-      event = {
-        type: "session.commentary.append",
-        event_id: `gerdr_voice_${++eventNumber}`,
-        delegation_id: request?.id ?? null,
-        content,
-      };
+    for (const frame of voiceFrames(content)) {
+      if (!sendVoice(request, frame, true)) return;
     }
-    if (options.speak(event) && request) spoken.set(request, { last: normalized, final: final || !!previous?.final });
+    if (request) spoken.set(request, { last: normalized, final: final || !!previous?.final });
+  }
+
+  function clearProgress() {
+    clearTimeout(progressTimer);
+    progressTimer = undefined;
+    pendingProgress = undefined;
+  }
+
+  function queueProgress(text: string) {
+    const request = sending ?? awaitingReply;
+    if (disposed || !request || !text.trim() || spoken.get(request)?.final) return;
+    pendingProgress = { request, text };
+    if (progressTimer !== undefined) return;
+    const due = Math.max(lastProgressAt + PROGRESS_INTERVAL_MS, requestStartedAt + INITIAL_PROGRESS_DELAY_MS);
+    progressTimer = setTimeout(
+      () => {
+        const progress = pendingProgress;
+        clearProgress();
+        if (!progress || (sending ?? awaitingReply) !== progress.request || spoken.get(progress.request)?.final) return;
+        const frame = voiceFrames(progress.text.trim()).next().value;
+        if (frame && sendVoice(progress.request, frame, false)) lastProgressAt = Date.now();
+      },
+      Math.max(0, due - Date.now()),
+    );
   }
 
   function arm() {
@@ -133,12 +171,13 @@ export function bindConversation(options: Options) {
       return;
     }
 
+    clearProgress();
+    requestStartedAt = Date.now();
     sending = request;
     try {
       await options.send(text);
       if (disposed) return;
       awaitingReply = request;
-      if (!turnPending && options.accepted && !spoken.has(request)) speak(request, options.accepted);
     } catch {
       speak(request, options.sendFailed);
     } finally {
@@ -229,19 +268,24 @@ export function bindConversation(options: Options) {
     receive,
     report({ text, final }: { text: string; final?: boolean }) {
       speak(sending ?? awaitingReply, text, final);
+      if (final) clearProgress();
     },
+    progress: queueProgress,
     turnEnded() {
+      clearProgress();
       if (!sending && !awaitingReply) return;
       turnPending = true;
       void readReply();
     },
-    waitingForInput() {
-      const request = awaitingReply ?? sending;
-      if (request) speak(request, options.needsInput);
+    waitingForInput(detail?: string) {
+      clearProgress();
+      const request = sending ?? awaitingReply;
+      if (request) speak(request, detail?.trim() ? options.needsInput + " " + detail.trim() : options.needsInput);
     },
     dispose() {
       disposed = true;
       clearTimeout(timer);
+      clearProgress();
     },
   };
 }
