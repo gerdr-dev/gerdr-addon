@@ -184,6 +184,10 @@ export default defineAddon({
       // said (the next assistant turn ends) or after a few seconds without one. ChatGPT channel turns only.
       let hangUpTimer: ReturnType<typeof setTimeout> | undefined;
       let hangUpAsked = false;
+      // In the Android App: keeps the call going with the phone locked and shows a "call in progress" notification
+      // whose hang-up button hangs up here. Begun once connected, while the caller is still in the App (Android 14+
+      // only starts it then); optional so the add-on still loads on a Gerdr without g.call.
+      let endInApp: (() => void) | undefined;
       function watchHangUp(event: any) {
         if (event?.type !== "turn.done" || typeof event.turn?.transcript !== "string") return;
         if (event.turn.role === "user" && HANG_UP_WORDS.test(event.turn.transcript)) {
@@ -272,6 +276,7 @@ export default defineAddon({
           },
           ready() {
             update({ phase: "connected", connectedAt: Date.now(), message: routingMessage });
+            endInApp ??= g.call?.begin({ title: t("Gerdr 通话中", "Gerdr call in progress"), onHangUp: hangUp });
             if (protocol !== "chatgpt" || !context) return;
             for (const text of voiceFrames(context)) {
               call?.speak({ type: "session.context.append", channel: "commentary", content: [{ type: "input_text", text }] });
@@ -287,6 +292,8 @@ export default defineAddon({
           warning: (issue) => update({ message: issues[issue] }),
           ended(issue) {
             clearTimeout(hangUpTimer);
+            endInApp?.();
+            endInApp = undefined;
             const summary = diagnostics.summary(protocol);
             if (Object.keys(summary.types).length) {
               void g.events
