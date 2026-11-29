@@ -35,11 +35,23 @@ export function recordTranscript() {
       if (seen.has(id)) return;
       seen.add(id);
     }
-    if (type === "turn.done") {
+    // A turn starts with turn.created, grows with turn.delta and ends with turn.done (its whole text). A turn cut
+    // off by hanging up never gets its turn.done: keep what turn.delta brought so far.
+    if (type === "turn.created" || type === "turn.done") {
       const turn = (event as any).turn;
-      if (turn && typeof turn.transcript === "string" && (turn.role === "user" || turn.role === "assistant")) {
-        turns.push({ id: String(turn.id ?? ""), who: turn.role === "user" ? "caller" : "ai", text: turn.transcript });
+      if (!turn || typeof turn.id !== "string" || (turn.role !== "user" && turn.role !== "assistant")) return;
+      const text = typeof turn.transcript === "string" ? turn.transcript : "";
+      const known = turns.find((t) => t.id === turn.id);
+      if (known) {
+        if (type === "turn.done") known.text = text;
+      } else {
+        turns.push({ id: turn.id, who: turn.role === "user" ? "caller" : "ai", text });
       }
+      return;
+    }
+    if (type === "turn.delta") {
+      const known = turns.find((t) => t.id === (event as any).turn_id);
+      if (known && typeof event.delta === "string") known.text += event.delta;
       return;
     }
     if (type === "delegation.created" && typeof (event.item as any)?.user_bidi_turn_id === "string") {
