@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call through SubHub. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": [
@@ -121,6 +121,12 @@
       "description": "The ID of the conversation the sidebar call talks to, such as your assistant. Leave empty for a call without an agent. An agent can set it with `gerdr addon config live-voice homeSession=<id>`."
     },
     {
+      "key": "homeSessions",
+      "title": "Other home sessions",
+      "type": "string",
+      "description": "Comma-separated conversation IDs treated like the home session when you call from their composer: the briefing goes with the call and the transcript is sent after hanging up. Usually kept up to date by a panel (Superagent's chats)."
+    },
+    {
       "key": "brief",
       "title": "Call briefing",
       "type": "text",
@@ -162,6 +168,10 @@
         "homeSession": {
           "title": "默认会话",
           "description": "侧栏「实时语音」拨给哪个会话（填会话 ID），比如你的秘书。留空就是不接 agent 的独立通话。agent 可以用 `gerdr addon config live-voice homeSession=<id>` 设置。"
+        },
+        "homeSessions": {
+          "title": "其他默认会话",
+          "description": "逗号分隔的会话 ID：在这些会话的输入栏点「语音接入」时和默认会话一样，带上通话简报、挂断后发通话记录。通常由面板（Superagent 的聊天会话）自动维护。"
         },
         "brief": {
           "title": "通话简报",

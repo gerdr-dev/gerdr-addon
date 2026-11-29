@@ -29,6 +29,9 @@ const HOME_INSTRUCTIONS = [
   "Without other guidance in the briefing, speak in the caller’s language.",
 ].join(" ");
 
+/** How much of the conversation's last reply goes with a call to a home session. */
+const RECENT_CHARS = 1500;
+
 type Phase = "idle" | "connecting" | "connected" | "closing";
 
 export default defineAddon({
@@ -137,13 +140,17 @@ export default defineAddon({
       let protocol: LiveProtocol = "openai";
       const target = state.target;
       const brief = target?.home ? (g.settings.get<string>("brief") ?? "").trim() : "";
-      const instructions = [
-        target ? (target.home ? HOME_INSTRUCTIONS : CONVERSATION_INSTRUCTIONS) : VOICE_INSTRUCTIONS,
-        relaxed ? RELAXED_PACE : "",
-        brief ? "Briefing from the caller’s assistant (follow it):\n" + brief : "",
-      ]
-        .filter(Boolean)
-        .join("\n\n");
+      // Where the conversation left off (its agent's last reply): the voice model can't look it up, so a call that
+      // picks up a typed chat starts knowing what it was about. Read as the call is set up, no extra agent turn
+      const instructions = (recent: string) =>
+        [
+          target ? (target.home ? HOME_INSTRUCTIONS : CONVERSATION_INSTRUCTIONS) : VOICE_INSTRUCTIONS,
+          relaxed ? RELAXED_PACE : "",
+          brief ? "Briefing from the caller’s assistant (follow it):\n" + brief : "",
+          recent ? "Where this conversation left off (the assistant’s last reply in it, for context; carry on from it if the caller does):\n" + recent : "",
+        ]
+          .filter(Boolean)
+          .join("\n\n");
       const transcript = target?.home ? recordTranscript() : undefined;
       const diagnostics = recordEvents();
       if (target) {
@@ -181,13 +188,14 @@ export default defineAddon({
         call = openCall({
           audio,
           async exchange(sdp) {
+            const recent = target?.home ? await lastReply(target.id) : "";
             const response = await g.fetch(endpoint, {
               method: "POST",
               headers: { Authorization: `Bearer ${key}` },
               body: {
                 session: {
                   model,
-                  instructions,
+                  instructions: instructions(recent),
                   ...(voice && { audio: { output: { voice } } }),
                   ...(target && { delegation: { type: "client", acknowledgement_delay_ms: 500 } }),
                 },
@@ -269,6 +277,24 @@ export default defineAddon({
       }
     }
 
+    /** The end of the agent's last reply in a conversation, about RECENT_CHARS; "" when there's none. */
+    async function lastReply(sessionId: string) {
+      try {
+        const r = await g.sessions.reply(sessionId);
+        const text = (r.text || r.final || "").trim();
+        return text.length > RECENT_CHARS ? "…" + text.slice(-RECENT_CHARS) : text;
+      } catch {
+        return "";
+      }
+    }
+
+    /** The home session, or one of the others a panel keeps (homeSessions: Superagent's chats). */
+    function isHome(sessionId: string) {
+      const home = (g.settings.get<string>("homeSession") ?? "").trim();
+      const others = (g.settings.get<string>("homeSessions") ?? "").split(",").map((id) => id.trim());
+      return sessionId === home || others.includes(sessionId);
+    }
+
     function detachConversation() {
       closeVoiceReplies?.();
       closeVoiceReplies = undefined;
@@ -283,7 +309,7 @@ export default defineAddon({
       }
       const target = g.state().sessions.find((session) => session.id === sessionId);
       if (!target) return;
-      update({ open: true, target, message: "" });
+      update({ open: true, target: { ...target, home: isHome(sessionId) || undefined }, message: "" });
       dial();
     }
 
