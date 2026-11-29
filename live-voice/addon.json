@@ -1,9 +1,11 @@
 {
   "name": "Live voice",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call through SubHub. See both voices in one waveform.",
   "icon": "icon.svg",
-  "screenshots": ["screenshot.png"],
+  "screenshots": [
+    "screenshot.png"
+  ],
   "settings": [
     {
       "key": "baseUrl",
@@ -111,6 +113,18 @@
           "label": "Normal"
         }
       ]
+    },
+    {
+      "key": "homeSession",
+      "title": "Home session",
+      "type": "string",
+      "description": "The ID of the conversation the sidebar call talks to, such as your assistant. Leave empty for a call without an agent. An agent can set it with `gerdr addon config live-voice homeSession=<id>`."
+    },
+    {
+      "key": "brief",
+      "title": "Call briefing",
+      "type": "text",
+      "description": "Added to the voice model’s instructions on calls to the home session: what you like to do on calls, what to keep in mind. Your assistant can keep it up to date with `gerdr addon config live-voice brief=…`."
     }
   ],
   "i18n": {
@@ -144,6 +158,14 @@
             "relaxed": "稍慢（约 0.9 倍）",
             "normal": "普通"
           }
+        },
+        "homeSession": {
+          "title": "默认会话",
+          "description": "侧栏「实时语音」拨给哪个会话（填会话 ID），比如你的秘书。留空就是不接 agent 的独立通话。agent 可以用 `gerdr addon config live-voice homeSession=<id>` 设置。"
+        },
+        "brief": {
+          "title": "通话简报",
+          "description": "拨给默认会话时附在语音模型的说明后面：你打电话通常想做什么、要记着什么。可以让秘书用 `gerdr addon config live-voice brief=…` 维护。"
         }
       }
     }

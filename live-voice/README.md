@@ -12,6 +12,8 @@ A connected agent receives spoken requests as messages in its existing conversat
 
 Voice messages use the same waveform icon as the call button. Gerdr automatically passes intermediate remarks to the voice model as quiet context. It asks for speech when you need to review a prompt or when the agent finishes. Agents can optionally use `voice_reply` (or `gerdr voice reply`) for a message that should be spoken immediately.
 
+Set a **Home session** (for example your assistant's session ID) and the sidebar's **Live voice** calls it: the voice model talks and practices with you itself, and passes on only what concerns your work (tasks, progress, things to do), reads back the result and returns to the conversation. The **Call briefing** is added to the voice model's instructions: what you like to do on calls and what to keep in mind. An agent can keep it current with `gerdr addon config live-voice brief=…`. After you hang up, the call is sent to the home session as a "call transcript" if it contains speech that wasn't passed on, and the agent decides what to do with it, such as noting English mistakes in the briefing.
+
 Choose a voice for the SubHub channel your model uses, or leave the channel default. The voice and speaking pace are set when each call starts. The slower option guides the voice model toward about 0.9× its usual pace. Real-time playback remains unchanged.
 
 SubHub establishes the call. WebRTC carries the microphone and speaker audio between your device and OpenAI.

@@ -2,6 +2,7 @@
 
 import { openCall, type CallIssue } from "./call";
 import { bindConversation, liveProtocol, type LiveProtocol } from "./delegation";
+import { recordTranscript } from "./transcript";
 import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_WIDTH } from "./wave";
 
 const RELAXED_PACE = "Speak naturally at about 90 percent of your usual conversational speed. Keep your usual short pauses and avoid stretching words.";
@@ -13,6 +14,18 @@ const CONVERSATION_INSTRUCTIONS = [
   "The live service acknowledges delegated requests. Avoid repeating that acknowledgment. Use silent work updates as context when the caller asks about progress. Never claim the agent started or finished work before receiving confirmation.",
   "When the coding agent is waiting for the caller, ask the caller to respond in Gerdr before the agent can continue. Repeat the question if provided, and never answer it yourself.",
   "Read back results in your own concise words. If the client says it did not catch the request, ask the caller to repeat it.",
+].join(" ");
+// A call to the home session (the person's assistant): the voice model talks with the caller itself and passes on
+// only what concerns their work, so a call can be practice and errands at once.
+const HOME_INSTRUCTIONS = [
+  "You are the caller’s voice companion. Behind you, as the client, is their Gerdr assistant: an agent with their tasks, history and tools.",
+  "Talk with the caller yourself: conversation, language practice, quick general questions. Answer these directly and keep the conversation flowing.",
+  "Delegate to the client anything about the caller’s work or life admin: their tasks, projects, progress, schedule, things to remember, and anything they ask to be done. Never make up facts about their work.",
+  "After delegating, keep talking with the caller. When the result arrives, tell them briefly in your own words at a natural pause, then return to what you were talking about.",
+  "The live service acknowledges delegated requests. Avoid repeating that acknowledgment. Never claim the assistant started or finished work before receiving confirmation.",
+  "When the assistant is waiting for the caller, ask the caller to respond in Gerdr before it can continue. Repeat the question if provided, and never answer it yourself.",
+  "If the client says it did not catch the request, ask the caller to repeat it.",
+  "Without other guidance in the briefing, speak in the caller’s language.",
 ].join(" ");
 
 type Phase = "idle" | "connecting" | "connected" | "closing";
@@ -27,7 +40,7 @@ export default defineAddon({
 
     let state = {
       open: false,
-      target: undefined as { id: string; title: string; cwd: string } | undefined,
+      target: undefined as { id: string; title: string; cwd: string; home?: boolean } | undefined,
       phase: "idle" as Phase,
       muted: false,
       playbackBlocked: false,
@@ -121,6 +134,15 @@ export default defineAddon({
       let routingMessage = "";
       let protocol: LiveProtocol = "openai";
       const target = state.target;
+      const brief = target?.home ? (g.settings.get<string>("brief") ?? "").trim() : "";
+      const instructions = [
+        target ? (target.home ? HOME_INSTRUCTIONS : CONVERSATION_INSTRUCTIONS) : VOICE_INSTRUCTIONS,
+        relaxed ? RELAXED_PACE : "",
+        brief ? "Briefing from the caller’s assistant (follow it):\n" + brief : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      const transcript = target?.home ? recordTranscript() : undefined;
       if (target) {
         conversation = bindConversation({
           protocol: () => protocol,
@@ -162,7 +184,7 @@ export default defineAddon({
               body: {
                 session: {
                   model,
-                  instructions: [target ? CONVERSATION_INSTRUCTIONS : VOICE_INSTRUCTIONS, relaxed ? RELAXED_PACE : ""].filter(Boolean).join(" "),
+                  instructions,
                   ...(voice && { audio: { output: { voice } } }),
                   ...(target && { delegation: { type: "client", acknowledgement_delay_ms: 500 } }),
                 },
@@ -188,10 +210,14 @@ export default defineAddon({
             return transport.sdp;
           },
           ready: () => update({ phase: "connected", message: routingMessage }),
-          event: conversation?.receive,
+          event(event) {
+            transcript?.receive(event as any);
+            conversation?.receive(event);
+          },
           playbackBlocked: (blocked) => update({ playbackBlocked: blocked }),
           warning: (issue) => update({ message: issues[issue] }),
           ended(issue) {
+            if (target && transcript) deliverTranscript(target.id, transcript);
             detachConversation();
             call = undefined;
             const message = issue ? rejection || issues[issue] : "";
@@ -208,6 +234,28 @@ export default defineAddon({
       } catch {
         detachConversation();
         update({ phase: "idle", message: unsupported });
+      }
+    }
+
+    /** After a call to the home session: what was said goes to the assistant, which decides what to do with it. */
+    function deliverTranscript(sessionId: string, transcript: ReturnType<typeof recordTranscript>) {
+      const text = transcript.message({
+        header: t("[语音通话记录] 刚挂断的一通电话，约 {minutes} 分钟。", "[Call transcript] A call that just ended, about {minutes} min."),
+        note: t(
+          "挂断后自动发来。标了「已转给你」的话通话中已经交给你处理过，不用再做一遍。",
+          "Sent automatically after hanging up. Lines marked “passed on” already reached you during the call; don’t act on them twice.",
+        ),
+        caller: t("我", "Me"),
+        ai: "AI",
+        delegated: t("（已转给你）", " (passed on)"),
+      });
+      if (text) {
+        g.actions.send(sessionId, text, { markSource: true }).catch(() =>
+          g.notify(t("通话记录没能发给默认会话。", "Couldn’t send the call transcript to the home session."), { level: "error" }),
+        );
+      } else if (transcript.empty() && transcript.seconds() > 30) {
+        console.info("[live-voice] no transcript; event types:", transcript.types());
+        g.notify(t("这通电话没拿到转写，没有发通话记录。", "No transcript came with this call, so none was sent."));
       }
     }
 
@@ -234,7 +282,10 @@ export default defineAddon({
         setOpen(true);
         return;
       }
-      update({ open: true, target: undefined, message: "" });
+      const home = (g.settings.get<string>("homeSession") ?? "").trim();
+      const known = home ? g.state().sessions.find((session) => session.id === home) : undefined;
+      const target = home ? { id: home, title: known?.title || t("默认会话", "Home session"), cwd: known?.cwd ?? "", home: true } : undefined;
+      update({ open: true, target, message: "" });
       dial();
     }
 
