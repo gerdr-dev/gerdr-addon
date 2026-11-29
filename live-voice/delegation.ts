@@ -5,14 +5,19 @@ export type LiveEvent = {
   start_ms?: number;
   offset_ms?: number;
   delegation?: { id?: string; target?: string };
+  item?: {
+    id?: string;
+    type?: string;
+    target?: string;
+    content?: { type?: string; text?: string }[];
+  };
 };
 
-export type Commentary = {
-  type: "session.commentary.append";
-  event_id: string;
-  delegation_id: string;
-  content: string;
-};
+export type Commentary =
+  | { type: "session.commentary.append"; event_id: string; delegation_id: string; content: string }
+  | { type: "delegation.context.append"; delegation_item_id: string; channel: "speakable"; content: { type: "input_text"; text: string }[] };
+
+type Request = { source: "public"; id: string; cutoff: number; deadline: number } | { source: "codex"; id: string; text: string };
 
 const SETTLE_MS = 650;
 const MAX_WAIT_MS = 2_500;
@@ -45,57 +50,78 @@ function shortSpokenResult(text: string) {
 export function bindConversation(options: Options) {
   const seen = new Set<string>();
   let fragments: { text: string; start: number }[] = [];
-  let request: { id: string; cutoff: number; deadline: number } | undefined;
-  let awaitingReply: string | undefined;
-  let sending: string | undefined;
+  const requests: Request[] = [];
+  let awaitingReply: Request | undefined;
+  let sending: Request | undefined;
   let turnPending = false;
   let reading = false;
   let disposed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let eventNumber = 0;
 
-  function speak(id: string, text: string) {
-    if (!disposed && text) {
+  function speak(request: Request, text: string) {
+    if (disposed || !text) return;
+    const content = shortSpokenResult(text);
+    if (request.source === "codex") {
+      options.speak({
+        type: "delegation.context.append",
+        delegation_item_id: request.id,
+        channel: "speakable",
+        content: [{ type: "input_text", text: content }],
+      });
+    } else {
       options.speak({
         type: "session.commentary.append",
         event_id: `gerdr_voice_${++eventNumber}`,
-        delegation_id: id,
-        content: shortSpokenResult(text),
+        delegation_id: request.id,
+        content,
       });
     }
   }
 
   function arm() {
     clearTimeout(timer);
-    if (request && !sending) timer = setTimeout(() => void dispatch(), Math.max(0, Math.min(SETTLE_MS, request.deadline - Date.now())));
+    const request = requests[0];
+    if (!request || sending || disposed) return;
+    const delay = request.source === "codex" ? 0 : Math.max(0, Math.min(SETTLE_MS, request.deadline - Date.now()));
+    timer = setTimeout(() => void dispatch(), delay);
   }
 
   async function dispatch() {
+    const request = requests[0];
     if (!request || sending || disposed) return;
-    const { id, cutoff, deadline } = request;
-    const matching = fragments.filter((fragment) => fragment.start <= cutoff);
-    const text = matching
-      .map((fragment) => fragment.text)
-      .join("")
-      .trim();
-    if (!text && Date.now() < deadline) {
+    let text: string;
+    if (request.source === "codex") {
+      // Codex sends the authoritative transcript with the delegation. Its separate
+      // speech fragments can arrive late or repeat the text of a finished turn.
+      text = request.text;
+    } else {
+      const { cutoff, deadline } = request;
+      text = fragments
+        .filter((fragment) => fragment.start <= cutoff)
+        .map((fragment) => fragment.text)
+        .join("")
+        .trim();
+      if (!text && Date.now() < deadline) {
+        arm();
+        return;
+      }
+      if (text) fragments = fragments.filter((fragment) => fragment.start > cutoff);
+    }
+    requests.shift();
+    if (!text) {
+      speak(request, options.missingTranscript);
       arm();
       return;
     }
-    request = undefined;
-    if (!text) {
-      speak(id, options.missingTranscript);
-      return;
-    }
-    fragments = fragments.filter((fragment) => fragment.start > cutoff);
 
-    sending = id;
+    sending = request;
     try {
       await options.send(text);
       if (disposed) return;
-      awaitingReply = id;
+      awaitingReply = request;
     } catch {
-      speak(id, options.sendFailed);
+      speak(request, options.sendFailed);
     } finally {
       sending = undefined;
       if (!awaitingReply) turnPending = false;
@@ -104,44 +130,70 @@ export function bindConversation(options: Options) {
     }
   }
 
+  function firstEvent(id: unknown) {
+    if (typeof id !== "string" || !id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  }
+
   function receive(event: LiveEvent) {
     if (disposed) return;
-    if (event.type !== "session.input_transcript.delta" && event.type !== "session.delegation.created") return;
-    const id = event.type === "session.delegation.created" ? event.delegation?.id : event.event_id;
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-
+    if (event.type === "delegation.created") {
+      const item = event.item;
+      if (item?.type !== "delegation" || item.target !== "client" || !item.id || !firstEvent(item.id)) return;
+      const text = Array.isArray(item.content)
+        ? item.content
+            .filter((part) => part?.type === "input_text" && typeof part.text === "string")
+            .map((part) => part.text)
+            .join("")
+            .trim()
+        : "";
+      requests.push({ source: "codex", id: item.id, text });
+      arm();
+      return;
+    }
     if (event.type === "session.input_transcript.delta") {
-      if (typeof event.delta !== "string" || typeof event.start_ms !== "number" || !Number.isFinite(event.start_ms)) return;
+      if (typeof event.delta !== "string" || typeof event.start_ms !== "number" || !Number.isFinite(event.start_ms) || !firstEvent(event.event_id)) return;
       const start = event.start_ms;
       // Bound the unsubmitted transcript to the recent conversation.
       fragments = fragments.filter((fragment) => fragment.start >= start - 60_000);
       fragments.push({ text: event.delta, start });
-      if (request && start <= request.cutoff) arm();
+      const request = requests[0];
+      if (request?.source === "public" && start <= request.cutoff) arm();
       return;
     }
-    if (event.delegation?.target !== "client" || typeof event.offset_ms !== "number" || !Number.isFinite(event.offset_ms)) return;
+    if (event.type !== "session.delegation.created") return;
+    const id = event.delegation?.id;
+    if (event.delegation?.target !== "client" || !id || typeof event.offset_ms !== "number" || !Number.isFinite(event.offset_ms) || !firstEvent(id)) return;
     const cutoff = event.offset_ms + TIMELINE_TOLERANCE_MS;
-    // Adjacent delegation events before the same transcript settles represent a single user message.
-    request = { id, cutoff: Math.max(cutoff, request?.cutoff ?? 0), deadline: request?.deadline ?? Date.now() + MAX_WAIT_MS };
+    const previous = requests.at(-1);
+    // Adjacent public delegation events before the same transcript settles represent one message.
+    const next = { source: "public" as const, id, cutoff, deadline: Date.now() + MAX_WAIT_MS };
+    if (previous?.source === "public") {
+      next.cutoff = Math.max(cutoff, previous.cutoff);
+      next.deadline = previous.deadline;
+      requests[requests.length - 1] = next;
+    } else {
+      requests.push(next);
+    }
     arm();
   }
 
   async function readReply() {
     if (disposed || sending || reading || !awaitingReply || !turnPending) return;
     turnPending = false;
-    const id = awaitingReply;
+    const request = awaitingReply;
     reading = true;
     try {
       const reply = await options.reply();
-      if (id !== awaitingReply || sending || !reply.stopReason) return;
+      if (request !== awaitingReply || sending || !reply.stopReason) return;
       // An empty stop reason means the last user message is still queued or running.
       awaitingReply = undefined;
-      speak(id, reply.final.trim() || reply.text.trim() || options.replyUnavailable);
+      speak(request, reply.final.trim() || reply.text.trim() || options.replyUnavailable);
     } catch {
-      if (id === awaitingReply && !sending) {
+      if (request === awaitingReply && !sending) {
         awaitingReply = undefined;
-        speak(id, options.replyUnavailable);
+        speak(request, options.replyUnavailable);
       }
     } finally {
       reading = false;
@@ -157,8 +209,8 @@ export function bindConversation(options: Options) {
       void readReply();
     },
     waitingForInput() {
-      const id = awaitingReply ?? sending;
-      if (id) speak(id, options.needsInput);
+      const request = awaitingReply ?? sending;
+      if (request) speak(request, options.needsInput);
     },
     dispose() {
       disposed = true;
