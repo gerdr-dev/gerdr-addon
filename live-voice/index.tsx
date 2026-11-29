@@ -2,6 +2,7 @@
 
 import { openCall, type CallIssue } from "./call";
 import { bindConversation } from "./delegation";
+import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_WIDTH } from "./wave";
 
 const VOICE_INSTRUCTIONS = "Speak naturally and concisely in the caller’s language.";
 const CONVERSATION_INSTRUCTIONS = [
@@ -13,26 +14,6 @@ const CONVERSATION_INSTRUCTIONS = [
 ].join(" ");
 
 type Phase = "idle" | "connecting" | "connected" | "closing";
-
-const LINES_PER_VOICE = 4;
-const WAVE_WIDTH = 360;
-const AXIS_Y = 78;
-
-function wavePath(line: number, volume: number, time: number) {
-  const remote = line >= LINES_PER_VOICE;
-  const layer = line % LINES_PER_VOICE;
-  const direction = remote ? -1 : 1;
-  const height = (22 + volume * 52) * (1 - layer * 0.14);
-  let path = "";
-  for (let step = 0; step <= 72; step++) {
-    const x = step / 72;
-    const envelope = Math.sin(Math.PI * x) ** 1.7;
-    const phase = x * (8.6 + layer * 0.36) + direction * time + layer * 0.55;
-    const y = AXIS_Y + direction * envelope * height * (0.26 + 0.67 * Math.sin(phase));
-    path += `${step === 0 ? "M" : "L"}${step * 5},${y.toFixed(1)}`;
-  }
-  return path;
-}
 
 export default defineAddon({
   setup(g) {
@@ -51,6 +32,7 @@ export default defineAddon({
       message: "",
     };
     let call: ReturnType<typeof openCall> | undefined;
+    let motion = createWaveMotion();
     let conversation: ReturnType<typeof bindConversation> | undefined;
     const listeners = new Set<() => void>();
     function update(changes: Partial<typeof state>) {
@@ -126,6 +108,7 @@ export default defineAddon({
         return;
       }
 
+      motion = createWaveMotion();
       update({ phase: "connecting", muted: false, playbackBlocked: false, message: "" });
       let rejection = "";
       const target = state.target;
@@ -173,11 +156,13 @@ export default defineAddon({
           ended(issue) {
             detachConversation();
             call = undefined;
+            const message = issue ? rejection || issues[issue] : "";
+            if (message && !state.open) void g.notify(message, { level: "error" });
             update({
               phase: "idle",
               muted: false,
               playbackBlocked: false,
-              message: issue ? rejection || issues[issue] : "",
+              message,
             });
           },
         });
@@ -193,7 +178,10 @@ export default defineAddon({
     }
 
     function openConversation(sessionId: string) {
-      if (state.phase !== "idle") return;
+      if (state.phase !== "idle") {
+        setOpen(true);
+        return;
+      }
       const target = g.state().sessions.find((session) => session.id === sessionId);
       if (target) update({ open: true, target, message: "" });
     }
@@ -211,43 +199,50 @@ export default defineAddon({
     }
 
     function setOpen(open: boolean) {
-      if (!open) hangUp();
       update({ open });
     }
 
-    function Wave({ connected }: { connected: boolean }) {
+    function openSettings() {
+      setOpen(false);
+      if (g.settings.open) g.settings.open();
+      else void g.actions.runCommand("settings");
+    }
+
+    function Wave({ connected, compact = false }: { connected: boolean; compact?: boolean }) {
       const svg = useRef<SVGSVGElement | null>(null);
       useEffect(() => {
-        if (!svg.current) return;
+        if (!svg.current || !connected) return;
         const paths = svg.current.querySelectorAll("path");
-        let frame = 0;
-        let local = 0;
-        let remote = 0;
         const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+        let frame = 0;
         function draw(now: number) {
           const levels = call?.levels();
-          local += ((levels?.local ?? 0) - local) * 0.24;
-          remote += ((levels?.remote ?? 0) - remote) * 0.24;
-          const time = reduced.matches ? 0 : (now / 620) % (Math.PI * 2);
-          paths.forEach((path, line) => {
-            const level = line < LINES_PER_VOICE ? local : remote;
-            path.setAttribute("d", wavePath(line, level, level > 0.01 ? time : 0));
+          advanceWave(motion, levels?.local ?? 0, levels?.remote ?? 0, now, reduced.matches);
+          paths.forEach((path) => {
+            path.setAttribute("d", wavePath(Number(path.dataset.line), motion));
           });
           frame = requestAnimationFrame(draw);
         }
-        if (connected) frame = requestAnimationFrame(draw);
-        else paths.forEach((path, line) => path.setAttribute("d", wavePath(line, 0, 0)));
+        frame = requestAnimationFrame(draw);
         return () => cancelAnimationFrame(frame);
       }, [connected]);
 
       return (
-        <svg ref={svg} viewBox={`0 0 ${WAVE_WIDTH} ${AXIS_Y * 2}`} className="block w-full" aria-hidden="true">
-          <line x1="0" x2={WAVE_WIDTH} y1={AXIS_Y} y2={AXIS_Y} className="stroke-border" strokeDasharray="2 5" />
+        <svg ref={svg} viewBox={`0 0 ${WAVE_WIDTH} ${AXIS_Y * 2}`} className="block w-full overflow-visible" aria-hidden="true">
+          {!compact && <line x1="0" x2={WAVE_WIDTH} y1={AXIS_Y} y2={AXIS_Y} className="stroke-border/70" strokeDasharray="2 5" />}
           {["stroke-brand", "stroke-ok"].map((color, voice) => (
             <g key={color} data-voice={voice === 0 ? "local" : "remote"} className={color} fill="none" strokeLinecap="round">
-              {Array.from({ length: LINES_PER_VOICE }, (_, layer) => {
+              {Array.from({ length: compact ? 2 : LINES_PER_VOICE }, (_, layer) => {
                 const line = voice * LINES_PER_VOICE + layer;
-                return <path key={layer} d={wavePath(line, 0, 0)} strokeOpacity={1 - layer * 0.17} strokeWidth={layer === 0 ? 2 : 1.25} />;
+                return (
+                  <path
+                    key={layer}
+                    data-line={line}
+                    d={wavePath(line, connected ? motion : undefined)}
+                    strokeOpacity={1 - layer * (compact ? 0.35 : 0.17)}
+                    strokeWidth={compact ? 12 - layer * 4 : layer === 0 ? 2 : 1.25}
+                  />
+                );
               })}
             </g>
           ))}
@@ -259,6 +254,9 @@ export default defineAddon({
       const view = useView();
       const audio = useRef<HTMLAudioElement | null>(null);
       const connected = view.phase === "connected";
+      const active = view.phase !== "idle";
+      const restoreLabel = t("恢复实时语音通话", "Restore live voice call");
+      const minimizeLabel = t("最小化通话", "Minimize call");
       const status = {
         idle: t("准备就绪", "Ready to call"),
         connecting: t("正在连接", "Connecting"),
@@ -268,88 +266,118 @@ export default defineAddon({
       const micLabel = view.muted ? t("取消静音", "Unmute") : t("静音", "Mute");
 
       return (
-        <ui.Dialog open={view.open} onOpenChange={setOpen}>
-          <ui.DialogContent className="gap-5 overflow-y-auto sm:max-w-md max-h-[calc(100dvh-2rem)]">
-            <ui.DialogHeader className="items-center text-center sm:text-center">
-              <span className="mb-1 grid size-10 place-items-center rounded-2xl bg-brand/10 text-brand">
-                <icons.AudioLines className="size-5" />
-              </span>
-              <ui.DialogTitle>{title}</ui.DialogTitle>
-              <ui.DialogDescription className="flex items-center justify-center gap-1.5">
-                <span className={ui.cn("size-1.5 rounded-full", connected ? "bg-ok" : view.phase === "idle" ? "bg-muted-foreground" : "bg-warn")} />
-                <span role="status">{status}</span>
-              </ui.DialogDescription>
-              {view.target && (
-                <p className="max-w-full truncate text-xs text-muted-foreground" title={view.target.cwd}>
-                  {view.target.title || view.target.cwd}
+        <>
+          {/* Keep the audio element mounted when the dialog is minimized or Settings is opened. */}
+          <audio ref={audio} autoPlay playsInline />
+          {!view.open && active && (
+            <button
+              type="button"
+              className="fixed right-3 top-[calc(env(safe-area-inset-top)+6.5rem)] z-[45] grid size-11 place-items-center rounded-full border bg-background/95 px-1.5 shadow-lg md:right-4 md:top-14"
+              aria-label={restoreLabel}
+              title={restoreLabel}
+              onClick={() => setOpen(true)}
+            >
+              <Wave connected={connected} compact />
+            </button>
+          )}
+          <ui.Dialog open={view.open} onOpenChange={setOpen}>
+            <ui.DialogContent showCloseButton={!active} className="gap-4 overflow-y-auto sm:max-w-md max-h-[calc(100dvh-2rem)]">
+              {active && (
+                <button
+                  type="button"
+                  className="absolute right-3 top-3 grid size-9 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                  aria-label={minimizeLabel}
+                  title={minimizeLabel}
+                  onClick={() => setOpen(false)}
+                >
+                  <icons.Minus className="size-4" />
+                </button>
+              )}
+              <ui.DialogHeader className="items-center gap-1 px-5 text-center sm:text-center">
+                <ui.DialogTitle>{title}</ui.DialogTitle>
+                <ui.DialogDescription className="flex items-center justify-center gap-1.5">
+                  <span className={ui.cn("size-1.5 rounded-full", connected ? "bg-ok" : view.phase === "idle" ? "bg-muted-foreground" : "bg-warn")} />
+                  <span role="status">{status}</span>
+                </ui.DialogDescription>
+                {view.target && (
+                  <p className="max-w-full truncate text-xs text-muted-foreground" title={view.target.cwd}>
+                    {view.target.title || view.target.cwd}
+                  </p>
+                )}
+              </ui.DialogHeader>
+
+              <div className="rounded-2xl border border-border/70 bg-linear-to-b from-muted/40 to-background px-4 pb-3 pt-1 sm:px-5">
+                <Wave connected={connected && view.open} />
+                <div className="flex flex-wrap justify-center gap-x-6 gap-y-1 text-xs font-medium">
+                  <span className={ui.cn("flex items-center gap-1.5", view.muted ? "text-muted-foreground" : "text-brand")}>
+                    {view.muted ? <icons.MicOff className="size-3.5" /> : <icons.Mic className="size-3.5" />}
+                    {view.muted ? t("你 · 已静音", "You · muted") : t("你", "You")}
+                  </span>
+                  <span className="flex items-center gap-1.5 text-ok">
+                    <icons.Volume2 className="size-3.5" />
+                    AI
+                  </span>
+                </div>
+              </div>
+
+              {view.message && (
+                <p role="alert" className="text-center text-xs leading-relaxed text-bad">
+                  {view.message}
                 </p>
               )}
-            </ui.DialogHeader>
-
-            <div className="rounded-2xl border bg-muted/30 px-3 pb-3 pt-1 sm:px-4">
-              <Wave connected={connected} />
-              <div className="flex flex-wrap justify-center gap-x-6 gap-y-1 text-xs font-medium">
-                <span className={ui.cn("flex items-center gap-1.5", view.muted ? "text-muted-foreground" : "text-brand")}>
-                  {view.muted ? <icons.MicOff className="size-3.5" /> : <icons.Mic className="size-3.5" />}
-                  {view.muted ? t("你 · 已静音", "You · muted") : t("你", "You")}
-                </span>
-                <span className="flex items-center gap-1.5 text-ok">
-                  <icons.Volume2 className="size-3.5" />
-                  AI
-                </span>
-              </div>
-            </div>
-
-            {view.message && (
-              <p role="alert" className="text-center text-xs leading-relaxed text-bad">
-                {view.message}
-              </p>
-            )}
-            {view.playbackBlocked && (
-              <button type="button" className="mx-auto text-xs font-medium text-brand underline underline-offset-4" onClick={() => void call?.play()}>
-                {t("播放通话声音", "Play call audio")}
-              </button>
-            )}
-
-            <div className="flex flex-wrap justify-center gap-2">
-              {view.phase === "idle" ? (
-                <ui.Button
-                  className="min-w-32 rounded-full"
-                  onClick={() => {
-                    if (audio.current) start(audio.current);
-                  }}
-                >
-                  <icons.Phone className="size-4" />
-                  {t("开始通话", "Start call")}
-                </ui.Button>
-              ) : (
-                <>
-                  {connected && (
-                    <button
-                      type="button"
-                      aria-pressed={view.muted}
-                      aria-label={t("麦克风静音", "Mute microphone")}
-                      className="inline-flex h-9 items-center gap-2 rounded-full border bg-background px-4 text-sm font-medium shadow-xs hover:bg-accent"
-                      onClick={() => {
-                        const muted = !state.muted;
-                        call?.setMuted(muted);
-                        update({ muted });
-                      }}
-                    >
-                      {view.muted ? <icons.MicOff className="size-4" /> : <icons.Mic className="size-4" />}
-                      {micLabel}
-                    </button>
-                  )}
-                  <ui.Button variant="destructive" className="min-w-28 rounded-full" disabled={view.phase === "closing"} onClick={hangUp}>
-                    <icons.PhoneOff className="size-4" />
-                    {view.phase === "connecting" ? t("取消", "Cancel") : t("挂断", "Hang up")}
-                  </ui.Button>
-                </>
+              {view.playbackBlocked && (
+                <button type="button" className="mx-auto text-xs font-medium text-brand underline underline-offset-4" onClick={() => void call?.play()}>
+                  {t("播放通话声音", "Play call audio")}
+                </button>
               )}
-            </div>
-            <audio ref={audio} autoPlay playsInline />
-          </ui.DialogContent>
-        </ui.Dialog>
+
+              <div className="flex flex-wrap justify-center gap-2">
+                {view.phase === "idle" ? (
+                  <ui.Button
+                    className="min-w-32 rounded-full"
+                    onClick={() => {
+                      if (audio.current) start(audio.current);
+                    }}
+                  >
+                    <icons.Phone className="size-4" />
+                    {t("开始通话", "Start call")}
+                  </ui.Button>
+                ) : (
+                  <>
+                    {connected && (
+                      <button
+                        type="button"
+                        aria-pressed={view.muted}
+                        aria-label={t("麦克风静音", "Mute microphone")}
+                        className="inline-flex h-9 items-center gap-2 rounded-full border bg-background px-4 text-sm font-medium shadow-xs hover:bg-accent"
+                        onClick={() => {
+                          const muted = !state.muted;
+                          call?.setMuted(muted);
+                          update({ muted });
+                        }}
+                      >
+                        {view.muted ? <icons.MicOff className="size-4" /> : <icons.Mic className="size-4" />}
+                        {micLabel}
+                      </button>
+                    )}
+                    <ui.Button variant="destructive" className="min-w-28 rounded-full" disabled={view.phase === "closing"} onClick={hangUp}>
+                      <icons.PhoneOff className="size-4" />
+                      {view.phase === "connecting" ? t("取消", "Cancel") : t("挂断", "Hang up")}
+                    </ui.Button>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                className="mx-auto inline-flex items-center gap-1 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                onClick={openSettings}
+              >
+                {t("语音设置", "Voice settings")}
+                <icons.ArrowUpRight className="size-3" />
+              </button>
+            </ui.DialogContent>
+          </ui.Dialog>
+        </>
       );
     }
 
