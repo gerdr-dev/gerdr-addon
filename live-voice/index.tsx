@@ -9,29 +9,23 @@ import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_
 const RELAXED_PACE = "Speak naturally at about 90 percent of your usual conversational speed. Keep your usual short pauses and avoid stretching words.";
 const HANG_UP = "When the caller asks you to hang up or end the call, say one short goodbye; the call then ends by itself.";
 const VOICE_INSTRUCTIONS = "Speak naturally and concisely in the caller’s language. " + HANG_UP;
-const CONVERSATION_INSTRUCTIONS = [
-  VOICE_INSTRUCTIONS,
-  "You are the voice interface to the caller’s existing Gerdr agent conversation.",
-  "Delegate substantive requests, questions about their work, and follow-up instructions to the client. The existing agent has the conversation history and handles all tools and work.",
-  "The live service acknowledges delegated requests. Avoid repeating that acknowledgment. Use silent work updates as context when the caller asks about progress. Never claim the agent started or finished work before receiving confirmation.",
-  "When the coding agent is waiting for the caller, ask the caller to respond in Gerdr before the agent can continue. Repeat the question if provided, and never answer it yourself.",
-  "Read back results in your own concise words. If the client says it did not catch the request, ask the caller to repeat it.",
-].join(" ");
-// A call to the home session (the person's assistant): the voice model talks with the caller itself and passes on
-// only what concerns their work, so a call can be practice and errands at once.
-const HOME_INSTRUCTIONS = [
-  "You are the caller’s voice companion. Behind you, as the client, is their Gerdr assistant: an agent with their tasks, history and tools.",
+// A call to any agent conversation: the voice model talks with the caller itself (conversation, practice, quick
+// questions) and passes on what concerns the work, so a call can be practice and errands at once. One way for every
+// conversation (the person, 2026-11-29: 「所有的 agent 难道有不同的对待方式吗？」): which agent it is, and what it
+// does with the call afterwards, is the agent's own business (the add-on's voice-calls skill tells it how).
+const AGENT_INSTRUCTIONS = [
+  "You are the caller’s voice companion. Behind you, as the client, is a Gerdr agent conversation: the agent has its history, the caller’s tasks and tools.",
   "Talk with the caller yourself: conversation, language practice, quick general questions. Answer these directly and keep the conversation flowing.",
-  "Delegate to the client anything about the caller’s work or life admin: their tasks, projects, progress, schedule, things to remember, and anything they ask to be done. Never make up facts about their work.",
-  "After delegating, keep talking with the caller. When the result arrives, tell them briefly in your own words at a natural pause, then return to what you were talking about.",
-  "The live service acknowledges delegated requests. Avoid repeating that acknowledgment. Never claim the assistant started or finished work before receiving confirmation.",
-  "When the assistant is waiting for the caller, ask the caller to respond in Gerdr before it can continue. Repeat the question if provided, and never answer it yourself.",
+  "Delegate to the client anything about the caller’s work or that conversation: tasks, projects, code, progress, things to remember, and anything they ask to be done. Never make up facts about their work.",
+  "After delegating, keep talking with the caller. Use silent work updates as context when the caller asks about progress. When the result arrives, tell them briefly in your own words at a natural pause, then return to what you were talking about.",
+  "The live service acknowledges delegated requests. Avoid repeating that acknowledgment. Never claim the agent started or finished work before receiving confirmation.",
+  "When the agent is waiting for the caller, ask the caller to respond in Gerdr before it can continue. Repeat the question if provided, and never answer it yourself.",
   "If the client says it did not catch the request, ask the caller to repeat it.",
   "Without other guidance in the briefing, speak in the caller’s language.",
   HANG_UP,
 ].join(" ");
 
-/** How much of the conversation's last reply goes with a call to a home session. */
+/** How much of the conversation's last reply goes with a call. */
 const RECENT_CHARS = 600;
 
 // The caller asking to end the call, in English or Chinese. Not plain "bye" / 再见: they come up in practice too.
@@ -52,7 +46,7 @@ export default defineAddon({
 
     let state = {
       open: false,
-      target: undefined as { id: string; title: string; cwd: string; home?: boolean } | undefined,
+      target: undefined as { id: string; title: string; cwd: string } | undefined,
       phase: "idle" as Phase,
       connectedAt: 0,
       muted: false,
@@ -147,12 +141,13 @@ export default defineAddon({
       let routingMessage = "";
       let protocol: LiveProtocol = "openai";
       const target = state.target;
-      const brief = target?.home ? (g.settings.get<string>("brief") ?? "").trim() : "";
+      // About the caller, so it goes with every call, standalone ones too
+      const brief = (g.settings.get<string>("brief") ?? "").trim();
       // Where the conversation left off (its agent's last reply): the voice model can't look it up, so a call that
       // picks up a typed chat starts knowing what it was about. Read as the call is set up, no extra agent turn
       const instructions = (recent: string) =>
         [
-          target ? (target.home ? HOME_INSTRUCTIONS : CONVERSATION_INSTRUCTIONS) : VOICE_INSTRUCTIONS,
+          target ? AGENT_INSTRUCTIONS : VOICE_INSTRUCTIONS,
           relaxed ? RELAXED_PACE : "",
           brief ? "Briefing from the caller’s assistant (follow it):\n" + brief : "",
           recent ? "Where this conversation left off (the assistant’s last reply in it). Background only: don’t bring it up or summarize it; use it if the caller picks that topic up:\n" + recent : "",
@@ -164,7 +159,7 @@ export default defineAddon({
       const voiceTurn = (g.sessions as any).voiceTurn as
         | ((sessionId: string, turn: { role: "user" | "assistant"; text: string; turn: string; call?: string }) => Promise<void>)
         | undefined;
-      const live = target?.home && voiceTurn
+      const live = target && voiceTurn
         ? { sessionId: target.id, call: `call_${Date.now().toString(36)}`, post: voiceTurn, failed: false }
         : undefined;
       // A turn that didn't go up (an older Gerdr backend behind a newer page answers 404): the whole call is sent
@@ -175,7 +170,7 @@ export default defineAddon({
           live.failed = true;
         });
       };
-      const transcript = target?.home ? recordTranscript({ onTurn: live ? postTurn : undefined }) : undefined;
+      const transcript = target ? recordTranscript({ onTurn: live ? postTurn : undefined }) : undefined;
       // The ChatGPT channel takes the session's instructions but its voice model doesn't follow them (asked the
       // caller's name with the name in the briefing: "I don't know your name yet", 2026-11-29). Context appended on
       // the data channel once the call is up is what it reads, so the briefing and recent reply go there as well.
@@ -241,7 +236,7 @@ export default defineAddon({
         call = openCall({
           audio,
           async exchange(sdp) {
-            const recent = target?.home ? await lastReply(target.id) : "";
+            const recent = target ? await lastReply(target.id) : "";
             context = instructions(recent);
             const response = await g.fetch(endpoint, {
               method: "POST",
@@ -348,7 +343,7 @@ export default defineAddon({
       }, 800);
     }
 
-    /** After a call to the home session: what was said goes to the assistant, which decides what to do with it. */
+    /** After a call: what was said goes to the conversation, whose agent decides what to do with it. */
     function deliverTranscript(sessionId: string, transcript: ReturnType<typeof recordTranscript>) {
       const text = transcript.message({
         header: t("[语音通话记录] 刚挂断的一通电话，约 {minutes} 分钟。", "[Call transcript] A call that just ended, about {minutes} min."),
@@ -362,7 +357,7 @@ export default defineAddon({
       });
       if (text) {
         g.actions.send(sessionId, text, { markSource: true }).catch(() =>
-          g.notify(t("通话记录没能发给默认会话。", "Couldn’t send the call transcript to the home session."), { level: "error" }),
+          g.notify(t("通话记录没能发进会话。", "Couldn’t send the call transcript to the conversation."), { level: "error" }),
         );
       } else if (transcript.empty() && transcript.seconds() > 30) {
         console.info("[live-voice] no transcript; event types:", transcript.types());
@@ -381,12 +376,6 @@ export default defineAddon({
       }
     }
 
-    /** The home session, or one of the others a panel keeps (homeSessions: Superagent's chats). */
-    function isHome(sessionId: string) {
-      const home = (g.settings.get<string>("homeSession") ?? "").trim();
-      const others = (g.settings.get<string>("homeSessions") ?? "").split(",").map((id) => id.trim());
-      return sessionId === home || others.includes(sessionId);
-    }
 
     function detachConversation() {
       closeVoiceReplies?.();
@@ -402,7 +391,7 @@ export default defineAddon({
       }
       const target = g.state().sessions.find((session) => session.id === sessionId);
       if (!target) return;
-      update({ open: true, target: { ...target, home: isHome(sessionId) || undefined }, message: "" });
+      update({ open: true, target, message: "" });
       dial();
     }
 
@@ -413,7 +402,7 @@ export default defineAddon({
       }
       const home = (g.settings.get<string>("homeSession") ?? "").trim();
       const known = home ? g.state().sessions.find((session) => session.id === home) : undefined;
-      const target = home ? { id: home, title: known?.title || t("默认会话", "Home session"), cwd: known?.cwd ?? "", home: true } : undefined;
+      const target = home ? { id: home, title: known?.title || t("默认会话", "Home session"), cwd: known?.cwd ?? "" } : undefined;
       update({ open: true, target, message: "" });
       dial();
     }
@@ -577,7 +566,7 @@ export default defineAddon({
         closing: t("正在挂断…", "Ending call…"),
       }[view.phase];
       const callee = view.target?.title || title;
-      const subtitle = view.target && !view.target.home && view.target.cwd ? view.target.cwd.split("/").filter(Boolean).at(-1) : "";
+      const subtitle = view.target && view.target.cwd ? view.target.cwd.split("/").filter(Boolean).at(-1) : "";
 
       return (
         <>
@@ -743,7 +732,7 @@ export default defineAddon({
       );
     }
 
-    // The form without homeSession / homeSessions: which conversation a call goes to is a panel's to keep (Superagent's
+    // The form without homeSession: which conversation the sidebar call goes to is a panel's to keep (Superagent's
     // chats), not something to pick by pasting a session id. Still declared in addon.json, for `gerdr addon config`
     function Settings({ Field, values }: { Field: any; values: Record<string, unknown> }) {
       const home = String(values.homeSession ?? "").trim();

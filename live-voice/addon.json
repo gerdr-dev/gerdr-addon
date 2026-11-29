@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call with a live voice model. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": [
@@ -121,16 +121,10 @@
       "description": "The conversation the sidebar call talks to. Not shown in the form: a panel keeps it (Superagent points it at the chat you talked in last). Empty: a call without an agent."
     },
     {
-      "key": "homeSessions",
-      "title": "Other home sessions",
-      "type": "string",
-      "description": "Conversations treated like the home session when called from their own composer. Not shown in the form: kept by a panel (Superagent's chats)."
-    },
-    {
       "key": "brief",
       "title": "Call briefing",
       "type": "text",
-      "description": "Added to the voice model’s instructions on calls to your assistant’s conversations: what you like to do on calls, what to keep in mind. Your assistant keeps it up to date."
+      "description": "Given to the voice model on every call: who you are, what you like to do on calls, what to keep in mind. The agents you call keep it up to date (the add-on's voice-calls skill); you can edit it too."
     }
   ],
   "i18n": {
@@ -169,13 +163,9 @@
           "title": "默认会话",
           "description": "侧栏「实时语音」打给哪个会话。不在设置里显示，由面板维护（Superagent 指向你最近聊过的聊天会话）；空着就是不接 agent 的独立通话。"
         },
-        "homeSessions": {
-          "title": "其他默认会话",
-          "description": "在这些会话的输入栏点「语音接入」时和默认会话一样处理。不在设置里显示，由面板维护（Superagent 的聊天会话）。"
-        },
         "brief": {
           "title": "通话简报",
-          "description": "打给秘书的会话时交给语音模型：你打电话通常想做什么、要记着什么（名字、要复习的英语错误）。秘书会自己维护，你也可以直接改。"
+          "description": "每通电话都交给语音模型：你是谁、打电话通常想做什么、要记着什么（名字、要复习的英语错误）。你打给的 agent 会照扩展自带的 voice-calls 技能维护它，你也可以直接改。"
         }
       }
     }
