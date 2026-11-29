@@ -21,7 +21,7 @@ const AGENT_INSTRUCTIONS = [
   "The live service acknowledges delegated requests. Avoid repeating that acknowledgment. Never claim the agent started or finished work before receiving confirmation.",
   "When the agent is waiting for the caller, ask the caller to respond in Gerdr before it can continue. Repeat the question if provided, and never answer it yourself.",
   "If the client says it did not catch the request, ask the caller to repeat it.",
-  "Without other guidance in the briefing, speak in the caller’s language.",
+  "Without other guidance in your long-term memory, speak in the caller’s language.",
   HANG_UP,
 ].join(" ");
 
@@ -149,7 +149,7 @@ export default defineAddon({
         [
           target ? AGENT_INSTRUCTIONS : VOICE_INSTRUCTIONS,
           relaxed ? RELAXED_PACE : "",
-          brief ? "Briefing from the caller’s assistant (follow it):\n" + brief : "",
+          brief ? "Your long-term memory of the caller, kept across calls (true and current; follow it):\n" + brief : "",
           recent ? "Where this conversation left off (the assistant’s last reply in it). Background only: don’t bring it up or summarize it; use it if the caller picks that topic up:\n" + recent : "",
         ]
           .filter(Boolean)
@@ -172,8 +172,8 @@ export default defineAddon({
       };
       const transcript = target ? recordTranscript({ onTurn: live ? postTurn : undefined }) : undefined;
       // The ChatGPT channel takes the session's instructions but its voice model doesn't follow them (asked the
-      // caller's name with the name in the briefing: "I don't know your name yet", 2026-11-29). Context appended on
-      // the data channel once the call is up is what it reads, so the briefing and recent reply go there as well.
+      // caller's name with the name in the long-term memory: "I don't know your name yet", 2026-11-29). Context appended on
+      // the data channel once the call is up is what it reads, so the long-term memory and recent reply go there as well.
       let context = "";
       // "Hang up" said on the call: the voice model has no way to end it, so the add-on does, once its goodbye is
       // said (the next assistant turn ends) or after a few seconds without one. ChatGPT channel turns only.
@@ -329,7 +329,7 @@ export default defineAddon({
     function endLiveCall(live: { sessionId: string }, transcript: ReturnType<typeof recordTranscript>, postTurn: (turn: Turn) => void) {
       transcript.unfinished().forEach(postTurn);
       // A short call (a question, "remember my name") isn't worth a turn of its own: its bubbles ride along with the
-      // next message anyway. A real practice session is: the agent notes mistakes and updates the briefing.
+      // next message anyway. A real practice session is: the agent notes mistakes and updates the long-term memory.
       if (transcript.callerTurns() < REVIEW_MIN_TURNS) return;
       const text = t(
         "[通话结束] 刚挂断。上面是这通电话里说的话；转给过你的已经处理过，不用再做一遍。",

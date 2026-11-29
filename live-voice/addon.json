@@ -122,9 +122,9 @@
     },
     {
       "key": "brief",
-      "title": "Call briefing",
+      "title": "Long-term memory",
       "type": "text",
-      "description": "Given to the voice model on every call: who you are, what you like to do on calls, what to keep in mind. The agents you call keep it up to date (the add-on's voice-calls skill); you can edit it too."
+      "description": "What the voice model remembers about you across calls (it remembers nothing else): your name, what you like to do on calls, mistakes to revisit. Given to it on every call. The agents you call keep it up to date (the add-on's voice-calls skill); you can edit it too."
     }
   ],
   "i18n": {
@@ -164,8 +164,8 @@
           "description": "侧栏「实时语音」打给哪个会话。不在设置里显示，由面板维护（Superagent 指向你最近聊过的聊天会话）；空着就是不接 agent 的独立通话。"
         },
         "brief": {
-          "title": "通话简报",
-          "description": "每通电话都交给语音模型：你是谁、打电话通常想做什么、要记着什么（名字、要复习的英语错误）。你打给的 agent 会照扩展自带的 voice-calls 技能维护它，你也可以直接改。"
+          "title": "长期记忆",
+          "description": "语音模型在每通电话之间记得的东西（除此之外它什么都不记得）：你的名字、打电话通常想做什么、要复习的英语错误。每通电话都会交给它。你打给的 agent 会照扩展自带的 voice-calls 技能维护，你也可以直接改。"
         }
       }
     }
