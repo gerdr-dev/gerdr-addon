@@ -164,10 +164,16 @@ export default defineAddon({
       const voiceTurn = (g.sessions as any).voiceTurn as
         | ((sessionId: string, turn: { role: "user" | "assistant"; text: string; turn: string; call?: string }) => Promise<void>)
         | undefined;
-      const live = target?.home && voiceTurn ? { sessionId: target.id, call: `call_${Date.now().toString(36)}`, post: voiceTurn } : undefined;
+      const live = target?.home && voiceTurn
+        ? { sessionId: target.id, call: `call_${Date.now().toString(36)}`, post: voiceTurn, failed: false }
+        : undefined;
+      // A turn that didn't go up (an older Gerdr backend behind a newer page answers 404): the whole call is sent
+      // after hanging up instead, as before, so nothing is lost
       const postTurn = (turn: Turn) => {
         if (!live) return;
-        void live.post(live.sessionId, { role: turn.who === "caller" ? "user" : "assistant", text: turn.text, turn: turn.id, call: live.call }).catch(() => {});
+        void live.post(live.sessionId, { role: turn.who === "caller" ? "user" : "assistant", text: turn.text, turn: turn.id, call: live.call }).catch(() => {
+          live.failed = true;
+        });
       };
       const transcript = target?.home ? recordTranscript({ onTurn: live ? postTurn : undefined }) : undefined;
       // The ChatGPT channel takes the session's instructions but its voice model doesn't follow them (asked the
@@ -288,7 +294,7 @@ export default defineAddon({
                 .catch(() => {});
             }
             if (target && transcript) {
-              if (live) endLiveCall(live, transcript, postTurn);
+              if (live && !live.failed) endLiveCall(live, transcript, postTurn);
               else deliverTranscript(target.id, transcript);
             }
             detachConversation();
