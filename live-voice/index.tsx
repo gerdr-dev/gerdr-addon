@@ -1,13 +1,14 @@
 /// <reference path="../gerdr.d.ts" />
 
 import { openCall, type CallIssue } from "./call";
-import { bindConversation, liveProtocol, type LiveProtocol } from "./delegation";
+import { bindConversation, liveProtocol, voiceFrames, type LiveProtocol } from "./delegation";
 import { recordEvents } from "./diagnostics";
 import { recordTranscript } from "./transcript";
 import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_WIDTH } from "./wave";
 
 const RELAXED_PACE = "Speak naturally at about 90 percent of your usual conversational speed. Keep your usual short pauses and avoid stretching words.";
-const VOICE_INSTRUCTIONS = "Speak naturally and concisely in the caller’s language.";
+const HANG_UP = "When the caller asks you to hang up or end the call, say one short goodbye; the call then ends by itself.";
+const VOICE_INSTRUCTIONS = "Speak naturally and concisely in the caller’s language. " + HANG_UP;
 const CONVERSATION_INSTRUCTIONS = [
   VOICE_INSTRUCTIONS,
   "You are the voice interface to the caller’s existing Gerdr agent conversation.",
@@ -27,10 +28,14 @@ const HOME_INSTRUCTIONS = [
   "When the assistant is waiting for the caller, ask the caller to respond in Gerdr before it can continue. Repeat the question if provided, and never answer it yourself.",
   "If the client says it did not catch the request, ask the caller to repeat it.",
   "Without other guidance in the briefing, speak in the caller’s language.",
+  HANG_UP,
 ].join(" ");
 
 /** How much of the conversation's last reply goes with a call to a home session. */
 const RECENT_CHARS = 1500;
+
+// The caller asking to end the call, in English or Chinese. Not plain "bye" / 再见: they come up in practice too.
+const HANG_UP_WORDS = /\b(hang (it )?up|end (the|this) call)\b|挂(了|断|掉|电话)|结束通话/i;
 
 type Phase = "idle" | "connecting" | "connected" | "closing";
 
@@ -152,6 +157,26 @@ export default defineAddon({
           .filter(Boolean)
           .join("\n\n");
       const transcript = target?.home ? recordTranscript() : undefined;
+      // The ChatGPT channel takes the session's instructions but its voice model doesn't follow them (asked the
+      // caller's name with the name in the briefing: "I don't know your name yet", 2026-11-29). Context appended on
+      // the data channel once the call is up is what it reads, so the briefing and recent reply go there as well.
+      let context = "";
+      // "Hang up" said on the call: the voice model has no way to end it, so the add-on does, once its goodbye is
+      // said (the next assistant turn ends) or after a few seconds without one. ChatGPT channel turns only.
+      let hangUpTimer: ReturnType<typeof setTimeout> | undefined;
+      let hangUpAsked = false;
+      function watchHangUp(event: any) {
+        if (event?.type !== "turn.done" || typeof event.turn?.transcript !== "string") return;
+        if (event.turn.role === "user" && HANG_UP_WORDS.test(event.turn.transcript)) {
+          hangUpAsked = true;
+          clearTimeout(hangUpTimer);
+          hangUpTimer = setTimeout(hangUp, 8_000);
+        } else if (event.turn.role === "assistant" && hangUpAsked) {
+          clearTimeout(hangUpTimer);
+          // turn.done comes when the reply is generated; give its audio time to play
+          hangUpTimer = setTimeout(hangUp, 2_500);
+        }
+      }
       const diagnostics = recordEvents();
       if (target) {
         conversation = bindConversation({
@@ -189,6 +214,7 @@ export default defineAddon({
           audio,
           async exchange(sdp) {
             const recent = target?.home ? await lastReply(target.id) : "";
+            context = instructions(recent);
             const response = await g.fetch(endpoint, {
               method: "POST",
               headers: { Authorization: `Bearer ${key}` },
@@ -220,15 +246,23 @@ export default defineAddon({
             }
             return transport.sdp;
           },
-          ready: () => update({ phase: "connected", connectedAt: Date.now(), message: routingMessage }),
+          ready() {
+            update({ phase: "connected", connectedAt: Date.now(), message: routingMessage });
+            if (protocol !== "chatgpt" || !context) return;
+            for (const text of voiceFrames(context)) {
+              call?.speak({ type: "session.context.append", channel: "commentary", content: [{ type: "input_text", text }] });
+            }
+          },
           event(event) {
             diagnostics.receive(event);
+            watchHangUp(event);
             transcript?.receive(event as any);
             conversation?.receive(event);
           },
           playbackBlocked: (blocked) => update({ playbackBlocked: blocked }),
           warning: (issue) => update({ message: issues[issue] }),
           ended(issue) {
+            clearTimeout(hangUpTimer);
             const summary = diagnostics.summary(protocol);
             if (Object.keys(summary.types).length) {
               void g.events
