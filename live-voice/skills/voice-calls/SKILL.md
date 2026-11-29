@@ -11,9 +11,9 @@ may pick which conversation that goes to). A live voice model talks with them; i
 requests reach you as messages headed 语音转写 / Voice transcript. You reply as usual; it reads your reply out.
 
 **The voice model remembers nothing and looks nothing up.** Each call it gets only three things: the add-on's
-instructions, its **long-term memory** (the add-on's `brief` setting, "长期记忆" in its settings), and the end of your
-last reply in this conversation. A /clear empties the last one, never the long-term memory: it is a setting, in no
-conversation. So anything it should know across calls (their name, how they like to practise, mistakes to revisit)
+instructions, its **long-term memory** (the add-on's `brief` setting, "长期记忆" in its settings), and the latest
+messages of this conversation (up to the `contextChars` setting). A /clear empties the last one, never the long-term
+memory: it is a setting, in no conversation. So anything it should know across calls (their name, how they like to practise, mistakes to revisit)
 must be in its long-term memory, not only in your own memory.
 
 ## After a call

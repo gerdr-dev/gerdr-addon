@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call with a live voice model. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": [
@@ -125,6 +125,16 @@
       "title": "Long-term memory",
       "type": "text",
       "description": "What the voice model remembers about you across calls (it remembers nothing else): your name, what you like to do on calls, mistakes to revisit. Given to it on every call. The agents you call keep it up to date (the add-on's voice-calls skill); you can edit it too."
+    },
+    {
+      "key": "contextChars",
+      "title": "Recent conversation on a call",
+      "type": "number",
+      "default": 2000,
+      "min": 0,
+      "max": 20000,
+      "unit": "characters",
+      "description": "When a call connects, the conversation's latest messages (yours and the agent's) go to the voice model as background, up to this many characters, so it knows what you were just talking about. 0: none. More makes it know more of the chat, but a call takes longer to settle and is likelier to start talking on its own."
     }
   ],
   "i18n": {
@@ -166,6 +176,11 @@
         "brief": {
           "title": "长期记忆",
           "description": "语音模型在每通电话之间记得的东西（除此之外它什么都不记得）：你的名字、打电话通常想做什么、要复习的英语错误。每通电话都会交给它。你打给的 agent 会照扩展自带的 voice-calls 技能维护，你也可以直接改。"
+        },
+        "contextChars": {
+          "title": "通话带上的最近对话",
+          "unit": "字",
+          "description": "接通时把这条会话最近的对话（你和 agent 双方说的）作为背景交给语音模型，最多这么多字，它就知道刚才在聊什么；0 就不带。带得越多它知道得越多，但接通后要更久才稳定，也更容易一接通就自己说话。"
         }
       }
     }

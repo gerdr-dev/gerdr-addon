@@ -25,8 +25,10 @@ const AGENT_INSTRUCTIONS = [
   HANG_UP,
 ].join(" ");
 
-/** How much of the conversation's last reply goes with a call. */
-const RECENT_CHARS = 600;
+/** How much of the conversation goes with a call by default (the contextChars setting), in characters. */
+const RECENT_CHARS = 2000;
+/** Messages read back to find that much: a long agent reply fills it alone, short ones need more. */
+const RECENT_MESSAGES = 30;
 
 // The caller asking to end the call, in English or Chinese. Not plain "bye" / 再见: they come up in practice too.
 const HANG_UP_WORDS = /\b(hang (it )?up|end (the|this) call)\b|挂(了|断|掉|电话)|结束通话/i;
@@ -150,7 +152,7 @@ export default defineAddon({
           target ? AGENT_INSTRUCTIONS : VOICE_INSTRUCTIONS,
           relaxed ? RELAXED_PACE : "",
           brief ? "Your long-term memory of the caller, kept across calls (true and current; follow it):\n" + brief : "",
-          recent ? "Where this conversation left off (the assistant’s last reply in it). Background only: don’t bring it up or summarize it; use it if the caller picks that topic up:\n" + recent : "",
+          recent ? "Where this conversation left off (its latest messages). Background only: don’t bring it up or summarize it; use it if the caller picks that topic up:\n" + recent : "",
         ]
           .filter(Boolean)
           .join("\n\n");
@@ -236,7 +238,7 @@ export default defineAddon({
         call = openCall({
           audio,
           async exchange(sdp) {
-            const recent = target ? await lastReply(target.id) : "";
+            const recent = target ? await recentConversation(target.id) : "";
             context = instructions(recent);
             const response = await g.fetch(endpoint, {
               method: "POST",
@@ -365,12 +367,35 @@ export default defineAddon({
       }
     }
 
-    /** The end of the agent's last reply in a conversation, about RECENT_CHARS; "" when there's none. */
-    async function lastReply(sessionId: string) {
+    /**
+     * The end of the conversation, both sides, up to the contextChars setting (0: none): where it left off, for a call
+     * that picks up a typed chat. A Gerdr without g.sessions.read gives only the agent's last reply.
+     */
+    async function recentConversation(sessionId: string) {
+      const raw = Number(g.settings.get<number>("contextChars") ?? RECENT_CHARS);
+      const max = Number.isFinite(raw) ? Math.max(0, raw) : RECENT_CHARS;
+      if (!max) return "";
+      const cut = (text: string) => (text.length > max ? "…" + text.slice(-max) : text);
       try {
-        const r = await g.sessions.reply(sessionId);
-        const text = (r.text || r.final || "").trim();
-        return text.length > RECENT_CHARS ? "…" + text.slice(-RECENT_CHARS) : text;
+        const read = (g.sessions as any).read as ((id: string, o?: { last?: number }) => Promise<{ role: string; text: string }[]>) | undefined;
+        if (!read) {
+          const r = await g.sessions.reply(sessionId);
+          return cut((r.text || r.final || "").trim());
+        }
+        const lines: string[] = [];
+        let left = max;
+        for (const m of (await read(sessionId, { last: RECENT_MESSAGES })).reverse()) {
+          const text = m.text.replace(/\s+/g, " ").trim();
+          if (!text) continue;
+          const line = `${m.role === "user" ? "Caller" : "Agent"}: ${text}`;
+          if (line.length > left) {
+            if (!lines.length) lines.push(cut(line));
+            break;
+          }
+          lines.push(line);
+          left -= line.length + 1;
+        }
+        return lines.reverse().join("\n");
       } catch {
         return "";
       }
@@ -745,6 +770,7 @@ export default defineAddon({
           <Field name="voice" />
           <Field name="pace" />
           <Field name="brief" />
+          <Field name="contextChars" />
           <div className="text-[11px] text-muted-foreground">
             {home
               ? t(
