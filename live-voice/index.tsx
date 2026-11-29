@@ -2,6 +2,7 @@
 
 import { openCall, type CallIssue } from "./call";
 import { bindConversation, liveProtocol, type LiveProtocol } from "./delegation";
+import { recordEvents } from "./diagnostics";
 import { recordTranscript } from "./transcript";
 import { advanceWave, AXIS_Y, createWaveMotion, LINES_PER_VOICE, wavePath, WAVE_WIDTH } from "./wave";
 
@@ -144,6 +145,7 @@ export default defineAddon({
         .filter(Boolean)
         .join("\n\n");
       const transcript = target?.home ? recordTranscript() : undefined;
+      const diagnostics = recordEvents();
       if (target) {
         conversation = bindConversation({
           protocol: () => protocol,
@@ -212,12 +214,19 @@ export default defineAddon({
           },
           ready: () => update({ phase: "connected", connectedAt: Date.now(), message: routingMessage }),
           event(event) {
+            diagnostics.receive(event);
             transcript?.receive(event as any);
             conversation?.receive(event);
           },
           playbackBlocked: (blocked) => update({ playbackBlocked: blocked }),
           warning: (issue) => update({ message: issues[issue] }),
           ended(issue) {
+            const summary = diagnostics.summary(protocol);
+            if (Object.keys(summary.types).length) {
+              void g.events
+                .emit({ kind: "call.events", title: `${summary.protocol} call, ${summary.seconds}s`, data: summary })
+                .catch(() => {});
+            }
             if (target && transcript) deliverTranscript(target.id, transcript);
             detachConversation();
             call = undefined;
