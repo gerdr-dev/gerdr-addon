@@ -223,12 +223,13 @@ export function openCall(options: CallOptions) {
     dispose,
     play,
     speak(event: Commentary) {
-      if (started && !closing && events?.readyState === "open") {
-        try {
-          events.send(JSON.stringify(event));
-        } catch {
-          options.warning("disconnected");
-        }
+      if (!started || closing || events?.readyState !== "open") return false;
+      try {
+        events.send(JSON.stringify(event));
+        return true;
+      } catch {
+        options.warning("disconnected");
+        return false;
       }
     },
     setMuted(on: boolean) {

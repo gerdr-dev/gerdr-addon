@@ -10,4 +10,6 @@ Talk with an AI through SubHub. The shared waveform shows your microphone in blu
 
 A connected agent receives spoken requests as messages in its existing conversation. It keeps its working directory, history, tools, and permissions. The voice service receives short replies for playback. Pending approvals stay in Gerdr, and work already sent to the agent continues after hangup.
 
+New voice messages have a phone icon in the conversation. An agent can say a short update before it finishes with the `voice_reply` tool (or `gerdr voice reply`). Set `final: true` when the update is the completed result. The agent’s normal reply remains in chat.
+
 SubHub establishes the call. WebRTC carries the microphone and speaker audio between your device and OpenAI.

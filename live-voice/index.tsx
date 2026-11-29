@@ -34,6 +34,7 @@ export default defineAddon({
     let call: ReturnType<typeof openCall> | undefined;
     let motion = createWaveMotion();
     let conversation: ReturnType<typeof bindConversation> | undefined;
+    let closeVoiceReplies: (() => void) | undefined;
     const listeners = new Set<() => void>();
     function update(changes: Partial<typeof state>) {
       state = { ...state, ...changes };
@@ -116,14 +117,16 @@ export default defineAddon({
       if (target) {
         conversation = bindConversation({
           protocol: () => protocol,
-          send: (text) => g.actions.send(target.id, t("语音转写", "Voice transcript") + "\n" + text),
+          send: (text) => g.actions.send(target.id, t("语音转写", "Voice transcript") + "\n" + text, { markSource: true }),
           reply: () => g.sessions.reply(target.id),
-          speak: (event) => call?.speak(event),
+          speak: (event) => call?.speak(event) ?? false,
+          accepted: t("指令已送达原会话。", "The Gerdr conversation has received the request."),
           missingTranscript: t("没收到这次请求的转写，请让用户再说一次。", "No transcript arrived for that request. Ask the caller to repeat it."),
           sendFailed: t("无法确认指令已送达原会话。", "Delivery of the request to the Gerdr conversation could not be confirmed."),
           replyUnavailable: t("未收到可播报的回复，请查看原会话。", "No reply is available to read aloud. Check the Gerdr conversation."),
           needsInput: t("Agent 正在原会话等待你处理。", "The agent is waiting for your input in the Gerdr conversation."),
         });
+        closeVoiceReplies = g.sessions.voiceReplies?.(target.id, conversation.report);
       }
       try {
         call = openCall({
@@ -176,6 +179,8 @@ export default defineAddon({
     }
 
     function detachConversation() {
+      closeVoiceReplies?.();
+      closeVoiceReplies = undefined;
       conversation?.dispose();
       conversation = undefined;
     }

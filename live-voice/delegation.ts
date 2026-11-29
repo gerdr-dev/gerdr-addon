@@ -22,7 +22,8 @@ export type LiveEvent = {
 };
 
 export type Commentary =
-  | { type: "session.commentary.append"; event_id: string; delegation_id: string; content: string }
+  | { type: "session.commentary.append"; event_id: string; delegation_id: string | null; content: string }
+  | { type: "session.context.append"; channel: "speakable"; content: { type: "input_text"; text: string }[] }
   | { type: "delegation.context.append"; delegation_item_id: string; channel: "speakable"; content: { type: "input_text"; text: string }[] };
 
 type Request = { source: "public"; id: string; cutoff: number; deadline: number } | { source: "codex"; id: string; text: string };
@@ -37,7 +38,8 @@ type Options = {
   protocol(): LiveProtocol;
   send(text: string): Promise<void>;
   reply(): Promise<Reply>;
-  speak(event: Commentary): void;
+  speak(event: Commentary): boolean;
+  accepted?: string;
   missingTranscript: string;
   sendFailed: string;
   replyUnavailable: string;
@@ -58,6 +60,7 @@ function shortSpokenResult(text: string) {
 
 export function bindConversation(options: Options) {
   const seen = new Set<string>();
+  const spoken = new WeakMap<Request, { last: string; final: boolean }>();
   let fragments: { text: string; start: number }[] = [];
   const requests: Request[] = [];
   let awaitingReply: Request | undefined;
@@ -68,24 +71,30 @@ export function bindConversation(options: Options) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let eventNumber = 0;
 
-  function speak(request: Request, text: string) {
-    if (disposed || !text) return;
-    const content = shortSpokenResult(text);
-    if (request.source === "codex") {
-      options.speak({
-        type: "delegation.context.append",
-        delegation_item_id: request.id,
-        channel: "speakable",
-        content: [{ type: "input_text", text: content }],
-      });
+  function speak(request: Request | undefined, text: string, final = false) {
+    const content = shortSpokenResult(text.trim());
+    if (disposed || !content) return;
+    const previous = request ? spoken.get(request) : undefined;
+    const normalized = content.replace(/[\p{P}\s]+/gu, "").toLowerCase();
+    if (request && previous?.last === normalized) {
+      if (final) previous.final = true;
+      return;
+    }
+    let event: Commentary;
+    if (options.protocol() === "chatgpt") {
+      const parts = [{ type: "input_text" as const, text: content }];
+      event = request
+        ? { type: "delegation.context.append", delegation_item_id: request.id, channel: "speakable", content: parts }
+        : { type: "session.context.append", channel: "speakable", content: parts };
     } else {
-      options.speak({
+      event = {
         type: "session.commentary.append",
         event_id: `gerdr_voice_${++eventNumber}`,
-        delegation_id: request.id,
+        delegation_id: request?.id ?? null,
         content,
-      });
+      };
     }
+    if (options.speak(event) && request) spoken.set(request, { last: normalized, final: final || !!previous?.final });
   }
 
   function arm() {
@@ -129,6 +138,7 @@ export function bindConversation(options: Options) {
       await options.send(text);
       if (disposed) return;
       awaitingReply = request;
+      if (!turnPending && options.accepted && !spoken.has(request)) speak(request, options.accepted);
     } catch {
       speak(request, options.sendFailed);
     } finally {
@@ -193,13 +203,17 @@ export function bindConversation(options: Options) {
     if (disposed || sending || reading || !awaitingReply || !turnPending) return;
     turnPending = false;
     const request = awaitingReply;
+    if (spoken.get(request)?.final) {
+      awaitingReply = undefined;
+      return;
+    }
     reading = true;
     try {
       const reply = await options.reply();
       if (request !== awaitingReply || sending || !reply.stopReason) return;
       // An empty stop reason means the last user message is still queued or running.
       awaitingReply = undefined;
-      speak(request, reply.final.trim() || reply.text.trim() || options.replyUnavailable);
+      if (!spoken.get(request)?.final) speak(request, reply.final.trim() || reply.text.trim() || options.replyUnavailable);
     } catch {
       if (request === awaitingReply && !sending) {
         awaitingReply = undefined;
@@ -213,6 +227,9 @@ export function bindConversation(options: Options) {
 
   return {
     receive,
+    report({ text, final }: { text: string; final?: boolean }) {
+      speak(sending ?? awaitingReply, text, final);
+    },
     turnEnded() {
       if (!sending && !awaitingReply) return;
       turnPending = true;
