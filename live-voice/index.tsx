@@ -576,7 +576,7 @@ export default defineAddon({
             // A dark call pill, the same in light and dark themes: the two voices and how long the call has run
             <button
               type="button"
-              className="fixed right-3 top-[calc(env(safe-area-inset-top)+6.5rem)] z-[45] flex h-11 items-center gap-2.5 rounded-full bg-zinc-900/90 py-1 pl-3.5 pr-3.5 text-white shadow-xl shadow-black/30 ring-1 ring-white/10 backdrop-blur-md transition active:scale-95 md:right-4 md:top-14"
+              className="fixed right-3 top-[calc(env(safe-area-inset-top)+6.5rem)] z-[45] flex h-10 items-center gap-2 rounded-full bg-zinc-900/90 px-3.5 text-white shadow-xl shadow-black/30 ring-1 ring-white/10 backdrop-blur-md transition active:scale-95 md:right-4 md:top-14"
               aria-label={restoreLabel}
               title={restoreLabel}
               onClick={() => setOpen(true)}
@@ -584,7 +584,7 @@ export default defineAddon({
               <span className="w-12 shrink-0">
                 <Wave connected={connected} compact />
               </span>
-              <span className="min-w-9 text-xs font-medium tabular-nums text-white/90">
+              <span className="text-xs font-medium leading-none tabular-nums text-white/90">
                 {connected && view.connectedAt > 0 ? <Elapsed since={view.connectedAt} /> : t("连接中", "Calling")}
               </span>
             </button>
