@@ -23,7 +23,8 @@ export type LiveEvent = {
 
 export type Commentary =
   | { type: "session.commentary.append" | "session.thinking.append"; event_id: string; delegation_id: string | null; content: string }
-  | { type: "session.context.append"; channel: "speakable" | "commentary"; content: { type: "input_text"; text: string }[] }
+  | { type: "session.instructions.append"; event_id: string; delegation_id: null; content: string }
+  | { type: "session.context.append"; channel?: "speakable" | "commentary"; content: { type: "input_text"; text: string }[] }
   | { type: "delegation.context.append"; delegation_item_id: string; channel: "speakable" | "commentary"; content: { type: "input_text"; text: string }[] };
 
 type Request = { source: "public"; id: string; cutoff: number; deadline: number } | { source: "codex"; id: string; text: string };

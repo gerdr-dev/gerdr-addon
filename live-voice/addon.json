@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call through SubHub. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": ["screenshot.png"],
@@ -23,6 +23,24 @@
       "type": "string",
       "default": "gpt-live-1.1",
       "description": "Use the model name available to your SubHub API Key, including any configured alias."
+    },
+    {
+      "key": "standaloneMode",
+      "title": "Standalone call mode",
+      "type": "select",
+      "default": "general",
+      "required": true,
+      "description": "Applies when dialing from the sidebar or command palette.",
+      "options": [
+        {
+          "value": "general",
+          "label": "General conversation"
+        },
+        {
+          "value": "english",
+          "label": "English practice"
+        }
+      ]
     },
     {
       "key": "voice",
@@ -129,6 +147,14 @@
         "model": {
           "title": "通话模型",
           "description": "填写下游 Key 可用的模型名，也支持配置好的模型别名。"
+        },
+        "standaloneMode": {
+          "title": "独立通话模式",
+          "description": "从侧栏或命令面板发起下一次通话时生效。",
+          "options": {
+            "general": "普通聊天",
+            "english": "英语陪练"
+          }
         },
         "voice": {
           "title": "通话音色",

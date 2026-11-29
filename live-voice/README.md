@@ -14,4 +14,6 @@ Voice messages use the same waveform icon as the call button. Gerdr automaticall
 
 Choose a voice for the SubHub channel your model uses, or leave the channel default. The voice and speaking pace are set when each call starts. The slower option guides the voice model toward about 0.9× its usual pace. Real-time playback remains unchanged.
 
+Set **Standalone call mode** to **English practice**, then select **Live voice** in the sidebar to practice. The conversation partner opens with an easy question in English and follows your answer. Use the composer’s call button to talk to the current agent.
+
 SubHub establishes the call. WebRTC carries the microphone and speaker audio between your device and OpenAI.
