@@ -96,11 +96,11 @@ export function recordTranscript(options: { onTurn?(turn: Turn): void } = {}) {
     /** Turns cut off by hanging up (no turn.done): what was said of them so far. */
     unfinished: (): Turn[] =>
       turns.filter((t) => !t.done && t.text.trim()).map((t) => ({ id: t.id, who: t.who, text: t.text.trim() })),
-    /** Whether the caller said something that wasn't delegated (the agent hasn't acted on it). */
-    callerSpoke: () =>
+    /** How many times the caller said something that wasn't delegated (the agent hasn't acted on it). */
+    callerTurns: () =>
       turns.length
-        ? turns.some((t) => t.who === "caller" && t.text.trim() && !delegatedTurns.has(t.id))
-        : lines.some((l) => l.who === "caller" && !l.delegated && l.text.trim()),
+        ? turns.filter((t) => t.who === "caller" && t.text.trim() && !delegatedTurns.has(t.id)).length
+        : lines.filter((l) => l.who === "caller" && !l.delegated && l.text.trim()).length,
     seconds: () => Math.round((Date.now() - startedAt) / 1000),
     types: () => [...types].join(", "),
   };

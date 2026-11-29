@@ -37,6 +37,9 @@ const RECENT_CHARS = 1500;
 // The caller asking to end the call, in English or Chinese. Not plain "bye" / 再见: they come up in practice too.
 const HANG_UP_WORDS = /\b(hang (it )?up|end (the|this) call)\b|挂(了|断|掉|电话)|结束通话/i;
 
+// Caller turns (not passed on) that make a call worth reviewing right after hanging up.
+const REVIEW_MIN_TURNS = 6;
+
 type Phase = "idle" | "connecting" | "connected" | "closing";
 
 export default defineAddon({
@@ -313,7 +316,9 @@ export default defineAddon({
      */
     function endLiveCall(live: { sessionId: string }, transcript: ReturnType<typeof recordTranscript>, postTurn: (turn: Turn) => void) {
       transcript.unfinished().forEach(postTurn);
-      if (!transcript.callerSpoke()) return;
+      // A short call (a question, "remember my name") isn't worth a turn of its own: its bubbles ride along with the
+      // next message anyway. A real practice session is: the agent notes mistakes and updates the briefing.
+      if (transcript.callerTurns() < REVIEW_MIN_TURNS) return;
       const text = t(
         "[通话结束] 刚挂断。上面是这通电话里说的话；转给过你的已经处理过，不用再做一遍。",
         "[Call ended] The call above just ended. Requests already passed on to you were handled; don't act on them twice.",
