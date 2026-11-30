@@ -16,7 +16,7 @@ Every call to an agent works the same way, whether you start it from a conversat
 
 The add-on ships a **voice-calls** skill (`skills/voice-calls`): while the add-on is on, every agent knows what a call transcript is and how to keep the long-term memory, with nothing to set up. (Needs a Gerdr that gives agents the skills add-ons bring.)
 
-The sidebar's **Live voice** calls a conversation a panel picks (Superagent: the chat you talked in last); it isn't in the settings form. Without such a panel it is a standalone call.
+The sidebar's **Live voice** calls a conversation a panel picks for the project on screen (Superagent: the chat you talked in last in that project); it isn't in the settings form. Without such a panel it is a standalone call.
 
 Choose a voice for the channel your model runs on, or leave the channel default. The voice and speaking pace are set when each call starts. The slower option guides the voice model toward about 0.9× its usual pace. Real-time playback remains unchanged.
 

@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call with a live voice model. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": [
@@ -118,7 +118,8 @@
       "key": "homeSession",
       "title": "Home session",
       "type": "string",
-      "description": "The conversation the sidebar call talks to. Not shown in the form: a panel keeps it (Superagent points it at the chat you talked in last). Empty: a call without an agent."
+      "description": "The conversation the sidebar call talks to in this project. Not shown in the form: a panel keeps it (Superagent points it at the chat you talked in last in its project). Empty: a call without an agent.",
+      "scope": "project"
     },
     {
       "key": "brief",
@@ -172,7 +173,7 @@
         },
         "homeSession": {
           "title": "默认会话",
-          "description": "侧栏「实时语音」打给哪个会话。不在设置里显示，由面板维护（Superagent 指向你最近聊过的聊天会话）；空着就是不接 agent 的独立通话。"
+          "description": "侧栏「实时语音」在这个项目里打给哪个会话。不在设置里显示，由面板维护（Superagent 指向这个项目里你最近聊过的聊天会话）；空着就是不接 agent 的独立通话。"
         },
         "brief": {
           "title": "长期记忆",
