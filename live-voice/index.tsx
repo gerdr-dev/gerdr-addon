@@ -251,8 +251,9 @@ export default defineAddon({
           send: (text) =>
             g.actions.send(target.id, t("语音转写", "Voice transcript") + "\n" + text, {
               markSource: true,
-              // the bubble above already shows what was said: fold the request to one line
-              ...(live && { fold: t("转给你：", "Passed on: ") + [...text].slice(0, 40).join("") }),
+              // the bubble above already shows what was said: fold the request to one line, and show it right under
+              // that bubble even while the agent works (inPlace), not at the bottom until the agent reads it
+              ...(live && { fold: t("转给你：", "Passed on: ") + [...text].slice(0, 40).join(""), inPlace: true }),
             } as any),
           reply: () => g.sessions.reply(target.id),
           speak: (event) => call?.speak(event) ?? false,
