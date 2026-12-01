@@ -35,6 +35,8 @@ const HANG_UP_WORDS = /\b(hang (it )?up|end (the|this) call)\b|挂(了|断|掉|�
 
 // Caller turns (not passed on) that make a call worth reviewing right after hanging up.
 const REVIEW_MIN_TURNS = 6;
+/** Live captions: how often a line still being said goes up to the conversation (ms). */
+const PARTIAL_MS = 300;
 
 type Phase = "idle" | "connecting" | "connected" | "closing";
 
@@ -160,20 +162,64 @@ export default defineAddon({
       // Gerdr that draws call turns as bubbles (voiceTurn): each turn shows in the conversation as it ends and rides
       // along with the next message the agent gets; without it the whole call goes in one message after hanging up.
       const voiceTurn = (g.sessions as any).voiceTurn as
-        | ((sessionId: string, turn: { role: "user" | "assistant"; text: string; turn: string; call?: string }) => Promise<void>)
+        | ((
+            sessionId: string,
+            turn: { role: "user" | "assistant"; text: string; turn: string; call?: string; partial?: boolean },
+          ) => Promise<{ partial?: boolean } | void>)
         | undefined;
       const live = target && voiceTurn
-        ? { sessionId: target.id, call: `call_${Date.now().toString(36)}`, post: voiceTurn, failed: false }
+        ? {
+            sessionId: target.id,
+            call: `call_${Date.now().toString(36)}`,
+            post: voiceTurn,
+            failed: false,
+            // Lines go up one at a time, in order: a partial overtaking another (or the finished line) would show
+            // older words, or be the one that holds the line's place
+            queue: Promise.resolve(),
+            // Until the backend says it doesn't take partial lines (an older Gerdr logs each as a finished line)
+            partials: true,
+          }
         : undefined;
-      // A turn that didn't go up (an older Gerdr backend behind a newer page answers 404): the whole call is sent
-      // after hanging up instead, as before, so nothing is lost
-      const postTurn = (turn: Turn) => {
+      const send = (turn: Turn, partial: boolean) => {
         if (!live) return;
-        void live.post(live.sessionId, { role: turn.who === "caller" ? "user" : "assistant", text: turn.text, turn: turn.id, call: live.call }).catch(() => {
-          live.failed = true;
-        });
+        const body = { role: turn.who === "caller" ? ("user" as const) : ("assistant" as const), text: turn.text, turn: turn.id, call: live.call, ...(partial && { partial }) };
+        live.queue = live.queue.then(() =>
+          live.post(live.sessionId, body).then(
+            (answer) => {
+              if (partial && !answer?.partial) live.partials = false;
+            },
+            () => {
+              // A turn that didn't go up (an older Gerdr backend behind a newer page answers 404): the whole call is
+              // sent after hanging up instead, as before, so nothing is lost. A lost partial is only a caption.
+              if (!partial) live.failed = true;
+            },
+          ),
+        );
       };
-      const transcript = target ? recordTranscript({ onTurn: live ? postTurn : undefined }) : undefined;
+      // Live captions: a line being said goes up as it grows, at most every PARTIAL_MS (the latest text when the
+      // timer fires), then once more finished at turn.done. The turn the words came in on shows them as they come,
+      // like a call page's subtitles, instead of the whole sentence appearing after it's over.
+      const growing = new Map<string, { turn: Turn; timer?: ReturnType<typeof setTimeout>; at: number }>();
+      const postPartial = (turn: Turn) => {
+        if (!live || !live.partials) return;
+        let line = growing.get(turn.id);
+        if (!line) growing.set(turn.id, (line = { turn, at: 0 }));
+        line.turn = turn;
+        if (line.timer) return;
+        const it = line;
+        it.timer = setTimeout(() => {
+          it.timer = undefined;
+          it.at = Date.now();
+          if (live.partials) send(it.turn, true);
+        }, Math.max(0, it.at + PARTIAL_MS - Date.now()));
+      };
+      const postTurn = (turn: Turn) => {
+        const line = growing.get(turn.id);
+        clearTimeout(line?.timer);
+        growing.delete(turn.id);
+        send(turn, false);
+      };
+      const transcript = target ? recordTranscript({ onTurn: live ? postTurn : undefined, onPartial: live ? postPartial : undefined }) : undefined;
       // The ChatGPT channel takes the session's instructions but its voice model doesn't follow them (asked the
       // caller's name with the name in the long-term memory: "I don't know your name yet", 2026-11-29). Context appended on
       // the data channel once the call is up is what it reads, so the long-term memory and recent reply go there as well.

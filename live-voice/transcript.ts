@@ -12,8 +12,11 @@ const MAX_CHARS = 12_000;
  */
 export type Turn = { id: string; who: Line["who"]; text: string };
 
-/** onTurn: each turn as it ends (turn.done), for showing the call live in the conversation. */
-export function recordTranscript(options: { onTurn?(turn: Turn): void } = {}) {
+/**
+ * onTurn: each turn as it ends (turn.done), for showing the call live in the conversation. onPartial: a turn still
+ * being said, its text so far, on every turn.created / turn.delta that has some (live captions; the caller throttles).
+ */
+export function recordTranscript(options: { onTurn?(turn: Turn): void; onPartial?(turn: Turn): void } = {}) {
   const lines: Line[] = [];
   // ChatGPT channel: whole turns in order, and which caller turns were delegated
   const turns: (Line & { id: string; done?: boolean })[] = [];
@@ -54,12 +57,15 @@ export function recordTranscript(options: { onTurn?(turn: Turn): void } = {}) {
         entry.text = text;
         entry.done = true;
         if (text.trim()) options.onTurn?.({ id: entry.id, who: entry.who, text: text.trim() });
-      }
+      } else if (!known && entry.text.trim()) options.onPartial?.({ id: entry.id, who: entry.who, text: entry.text.trim() });
       return;
     }
     if (type === "turn.delta") {
       const known = turns.find((t) => t.id === (event as any).turn_id);
-      if (known && typeof event.delta === "string") known.text += event.delta;
+      if (known && typeof event.delta === "string") {
+        known.text += event.delta;
+        if (!known.done && known.text.trim()) options.onPartial?.({ id: known.id, who: known.who, text: known.text.trim() });
+      }
       return;
     }
     if (type === "delegation.created" && typeof (event.item as any)?.user_bidi_turn_id === "string") {

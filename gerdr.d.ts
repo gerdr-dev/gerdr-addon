@@ -23,9 +23,16 @@
 //                g.slot("settings") from these: fields shown only once a provider is picked, a line of help, and "pick
 //                one or type your own" = a select with a "custom" option plus a string drawn only while it's picked
 //                (<Field> for both; the voice add-on's Azure voice). Don't wait for gerdr to grow a new type.
+//                "scope": "project" on a setting: one value per Gerdr project instead of one for all (what belongs to a
+//                project's context: the live voice add-on's memory of the caller). g.settings.get reads the project on
+//                screen's, forSession(id) a conversation's project's; `gerdr addon config` writes the agent's project's.
 //                A misspelled field or type loads without a word: run `gerdr addon check <id>` after editing addon.json.
 //   index.ts     the UI half (or what "main" names): export default defineAddon({...}). It may import other files of
 //                the folder; images, sounds and other files it ships are reached with g.asset("icon.png").
+//   skills/      optional: skills/<name>/SKILL.md, given to every agent (Claude Code, Codex, Gerdr Agent) while the
+//                add-on is on, like Gerdr's built-in skills: how agents work with what your add-on brings them (what
+//                its messages mean, which of its settings to keep with `gerdr addon config`). Listed in Settings →
+//                Skill under 内置 with the add-on's name, switched off there one by one. A built-in skill's name wins.
 //
 // Saving takes effect at once, no restart. A folder whose name starts with _ isn't loaded; Settings → Add-ons
 // switches one off without renaming it. Add-ons from a store (Settings → Add-ons → Store) are folders like any other;
@@ -254,6 +261,9 @@ declare global {
      *                opts.tallIcon: true for a button two cells tall on the rail, its box 32×72 (24×24 on a phone),
      *                when your marks need the room.
      *                opts.open: "hover" (default) or "click", for a panel you work in rather than glance at.
+     *                opts.click: a function a click on the button runs instead of toggling the panel (the panel
+     *                stays a hover glance; a phone's tap still opens it), e.g. opening your details dialog. It closes
+     *                the panel unless it returns false.
      *                Gerdr doesn't put several add-ons behind one button: to show other add-ons' blocks together
      *                with yours, copy their code into your add-on (they're small) and turn them off
      *   "railButton" a whole button of your own on the rail (and in the phone drawer's bottom row), in slot order
@@ -495,14 +505,36 @@ declare global {
     };
     /** Conversations: what an agent said, and what it waits on you for. */
     sessions: {
-      /** Receive ephemeral activity for a conversation linked to this device’s call. Dispose when it ends. */
+      /** Receive ephemeral activity for a conversation linked to this device's call. Dispose when it ends. */
       voiceReplies?(sessionId: string, receive: (reply: { text?: string; final?: boolean; kind?: "progress" | "waiting" | "done" }) => void): Dispose;
+      /**
+       * Record one line said on a live voice call: drawn in the conversation as a bubble right away (user on the right,
+       * assistant on the left), without starting a turn. The lines since the last message go to the agent in front of
+       * the next message the conversation gets, whoever sends it. turn: the line's id; the same id again replaces its
+       * text (send a corrected transcript with it), the same text again is ignored. call: the call's id. Optional: an
+       * older Gerdr lacks it, so check before calling.
+       *
+       * partial: the line is still being said and text is what's recognised so far: the bubble shows it live, like
+       * captions (send every few hundred ms, not on every word), then send the finished line with partial false. Only
+       * finished lines go to the agent. The answer's partial is true when this Gerdr takes partial lines; when it isn't
+       * (an older Gerdr logs each as a finished line), send finished lines only.
+       */
+      voiceTurn?(
+        sessionId: string,
+        turn: { role: "user" | "assistant"; text: string; turn: string; call?: string; partial?: boolean },
+      ): Promise<{ partial?: boolean } | void>;
       /**
        * The agent's reply to the last message sent to it, as text (tool calls, thinking and subagents left out). text:
        * all of it, its stretches between tool calls joined by blank lines; final: the last stretch, what it said once
        * the work was done (or how the turn ended when it didn't end normally). Read it on g.on("turnEnd").
        */
       reply(sessionId: string): Promise<{ text: string; final: string; stopReason: string }>;
+      /**
+       * What was said in a conversation, oldest first: the person's messages and the agent's text (no tool calls, no
+       * subagents), the last `last` of them (default all). Only since its last /clear. For handing a conversation to
+       * another model, e.g. a voice call that starts where the typing left off.
+       */
+      read?(sessionId: string, opts?: { last?: number }): Promise<{ role: "user" | "agent"; text: string; at: number }[]>;
       /**
        * What agents wait on you for (every session, or one): an approval (kind "permission": tool, options) or
        * questions (kind "ask"). Only for an add-on whose addon.json says "pending": true — it is the person's power
@@ -565,8 +597,12 @@ declare global {
       renameWorkspace(workspaceId: string, name: string): void;
       focusPane(paneId: string): void;
       split(direction: "right" | "down"): Promise<void>;
-      /** 给某个会话发一句话（它在跑就插进去）。 */
-      send(sessionId: string, text: string, opts?: { markSource?: boolean }): Promise<void>;
+      /**
+       * Send a conversation a message (cut in when it's running). markSource: record this add-on as its source.
+       * fold: the chat shows the message folded to this one line (it opens to the whole), e.g. a request a voice call
+       * passes on whose words are already on screen as call bubbles.
+       */
+      send(sessionId: string, text: string, opts?: { markSource?: boolean; fold?: string }): Promise<void>;
       runCommand(id: string): Promise<void>;
       /** Put text into a session's composer at its caret (what is typed there, not sent). */
       insertText(sessionId: string, text: string): void;
@@ -578,10 +614,17 @@ declare global {
      * Settings shows up here without reloading the add-on.
      */
     settings: {
-      /** Open and expand this add-on’s own settings. Absent on older Gerdr versions. */
+      /** Open and expand this add-on's own settings. Absent on older Gerdr versions. */
       open?(): void;
-      get<T = unknown>(key: string): T;
-      /** Save a setting (or several: set({ a: 1, b: 2 })) as the form would; null goes back to the default. */
+      /** A setting with "scope": "project" reads the value of the project on screen, or of opts.project. */
+      get<T = unknown>(key: string, opts?: { project?: string }): T;
+      /**
+       * Every setting as the project of a conversation has them (its per-project values over the rest): for work on
+       * a conversation that isn't the one on screen, e.g. a call to it. Absent on older Gerdr versions.
+       */
+      forSession?(sessionId: string): Promise<Record<string, unknown>>;
+      /** Save a setting (or several: set({ a: 1, b: 2 })) as the form would; null goes back to the default. A
+       *  per-project setting is saved for the project on screen. */
       set(key: string, value: unknown): Promise<void>;
       set(values: Record<string, unknown>): Promise<void>;
       /**
@@ -591,6 +634,14 @@ declare global {
        * error toast. Sound plays from here: the tap allows it.
        */
       onAction(key: string, run: (ctx: { signal: AbortSignal }) => void | Promise<unknown>): Dispose;
+      /**
+       * Called when what get() returns may have changed: a value changed (in Settings → Add-ons, `gerdr addon config`,
+       * set() here, another window or the phone), or the project on screen changed and you have "scope": "project"
+       * settings. For what follows a setting without being read on demand: a slot shown only while a switch is on, a
+       * timer's interval. Read the values again inside; it isn't told which one changed. Absent on older Gerdr
+       * versions: g.settings.onChange?.(fn), and fall back to reading on a timer.
+       */
+      onChange?(fn: () => void): Dispose;
     };
 
     /** The add-on's own small storage (kept in this browser / App). */
@@ -646,6 +697,11 @@ declare global {
     tallIcon?: boolean;
     /** Open the panel on hover (default) or on click. */
     open?: "hover" | "click";
+    /** A click on the rail button runs this instead of toggling the panel, e.g. to open your details dialog; the
+     * panel still opens on hover (with open: "hover"). Return false to leave the panel as it is (a click that does
+     * nothing, or one that changes what the open panel shows); anything else closes it. A tap on a phone still opens
+     * the panel. */
+    click?: () => boolean | void;
   }
 
   interface AgentEntry {
