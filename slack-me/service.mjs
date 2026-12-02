@@ -622,11 +622,21 @@ async function download(ev) {
 // ---- events → Slack ----
 
 // { kind: "slack-me.send", data: { channel, threadTs?, text } }: posted as you, by slackctl
+// { ..., data: { to, text } }: a conversation no event came from yet (a colleague an agent writes to first), named the
+// way people and agents have it — see target()
 // { ..., data: { channel, ts, react } }: an emoji reaction ("white_check_mark") on message ts instead, as you; the
 // text is posted only when the reaction can't be added
 async function onGerdrEvent(e) {
   if (e.kind !== "slack-me.send") return;
-  const d = e.data ?? {};
+  const d = { ...(e.data ?? {}) };
+  if (!d.channel && d.to) {
+    try {
+      Object.assign(d, await target(String(d.to)));
+    } catch (err) {
+      log("send: can't tell where", d.to, err.message);
+      return status(T(`发不出去：不知道「${d.to}」是哪个对话（${err.message}）`, `Couldn't send: no conversation "${d.to}" (${err.message})`));
+    }
+  }
   if (d.react && d.channel && d.ts) {
     const args = ["message", "react", "add", String(d.channel), String(d.ts), String(d.react)];
     if (ws_) args.unshift("--workspace", ws_.url);
@@ -647,6 +657,29 @@ async function onGerdrEvent(e) {
     log("send failed", err.message);
     status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
   }
+}
+
+// Where `to` means: a message link (its thread: thread_ts when it has one, else the message itself), an event id
+// (slack-me:C0…:<ts>, a thread), a key as events carry it (C0…/<ts>), a DM / group DM / channel id, or a member id
+// (U0…, its DM opened first). The same names wait_for and the panels' conversations take, so an agent writes one
+// thing to send and to wait on the answer.
+async function target(to) {
+  const s = to.trim();
+  // A message in a DM / group DM names the conversation, not a thread to open under it: only a channel's goes in a thread
+  const thread = (channel, ts) => (/^[DG]/.test(channel) ? undefined : ts);
+  const link = /\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})/.exec(s);
+  if (link) return { channel: link[1], threadTs: /[?&]thread_ts=(\d+\.\d+)/.exec(s)?.[1] ?? thread(link[1], `${link[2]}.${link[3]}`) };
+  const ev = /^[\w-]+:([A-Z0-9]+):(\d+\.\d+)$/.exec(s);
+  if (ev) return { channel: ev[1], threadTs: thread(ev[1], ev[2]) };
+  const key = /^([CDG][A-Z0-9]+)(?:\/(\d+\.\d+))?$/.exec(s);
+  if (key) return { channel: key[1], threadTs: key[2] };
+  if (/^[UW][A-Z0-9]+$/.test(s)) {
+    if (!ws_) throw new Error(T("还没连上 Slack", "not connected to Slack yet"));
+    const j = await api("conversations.open", { users: s });
+    if (!j.channel?.id) throw new Error("conversations.open: no channel");
+    return { channel: j.channel.id };
+  }
+  throw new Error(T("要消息链接、事件 id、频道 / 私信 id 或成员 id（U0…）", "want a message link, event id, channel / DM id or member id (U0…)"));
 }
 
 // Slack's mrkdwn only takes *bold* / ~strike~ when the marks sit next to a space or ASCII punctuation: next to

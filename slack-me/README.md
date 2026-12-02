@@ -62,6 +62,10 @@ ctx.events.reply(e, "收到，晚点看");   // 以你本人的身份贴回那�
 
 等价于发一个 `slack-me.send` 事件：`{ kind: "slack-me.send", data: { channel, threadTs?, text } }`，插件用 `slackctl message send` 发出去。
 
+发到一段还没有事件进来过的对话（比如 agent 第一次私信某个同事）：`data` 不写 `channel`，写 `to`，可以是消息链接、
+事件 id（`slack-me:C0…:<ts>`，发进那个 thread）、事件的 key（`C0…/<ts>`）、私信 / 群私聊 / 频道 id，或成员 id（`U0…`，插件先打开和他的私信）。
+`ctx.events.reply({ id: "", source: "slack-me", kind: "send", at: 0, reply: { kind: "slack-me.send", data: { to: "U0…" } } }, "…")`。
+
 只想点个表情：`ctx.events.reply(e, "已批", { react: "white_check_mark", ts: e.data.ts })`，插件用 `slackctl message react add` 以你的身份在 `ts` 那条消息上加表情，不发文字；加不上才把文字照常发出去。
 
 ## 怎么做到的
