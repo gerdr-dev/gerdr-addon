@@ -466,7 +466,7 @@ async function onMessage(ev) {
   } else return;
 
   const full = await fullMessage(ev.channel, ev.ts, ev.thread_ts).catch((e) => (log("fetch message failed", e.message), null));
-  if (full) ev = { ...ev, ...withShared(full.text ?? ev.text, full) };
+  if (full) ev = { ...ev, ...(await withShared(full.text ?? ev.text, full)) };
   const raw = ev.text ?? "";
   const text = await readable(raw);
 
