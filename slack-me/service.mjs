@@ -410,17 +410,25 @@ const allowList = () =>
 // just "@a @b" while only image-only messages (empty text) got their files. Only DMs, @-mentions, small channels and
 // conversations you're in get this far, so one conversations.history call each is nothing next to the rate limit.
 
+const mentionsMe = (text) => !!me && ((text ?? "").includes(`<@${me}>`) || (text ?? "").includes(`<@${me}|`));
+// When this add-on last posted in a channel: what it sends is you too, and must not read as a note to yourself
+const justSent = new Map();
+
 async function onMessage(ev) {
   // listen already drops edits, deletions, joins…; files, thread broadcasts and /me are someone saying something
   if (ev.subtype && !["file_share", "thread_broadcast", "me_message"].includes(ev.subtype)) return;
   if (ev.bot_id || !ev.user || !ev.channel || !ev.ts) return;
-  // What you say yourself isn't a message *to* you, but it tells where you are in the conversation
-  if (ev.from_self || ev.user === me) {
+  // What you say yourself isn't a message *to* you, but it tells where you are in the conversation. Except when you
+  // @ yourself in it: that's a note to yourself, "@me get the API for this here" written in a colleague's DM, meant
+  // for whatever acts on your behalf (2026-12-03: it was dropped like the rest of what you say). Not what this add-on
+  // just posted for an agent, though: a reply that names you would come back as new work.
+  const self = ev.from_self || ev.user === me;
+  if (self) {
     if (!ev.is_dm && (threadsOn() || afterMin())) onMine(ev, (await kindOf(ev.channel)).kind);
-    return;
+    if (!me || !(ev.is_mention || mentionsMe(ev.text)) || Date.now() - (justSent.get(ev.channel) ?? 0) < 20_000) return;
   }
   const allow = allowList();
-  if (allow.length && !allow.includes(ev.user)) return;
+  if (!self && allow.length && !allow.includes(ev.user)) return;
 
   const info = ev.is_dm ? { kind: "im" } : await kindOf(ev.channel);
   const ck = info.kind;
@@ -429,7 +437,12 @@ async function onMessage(ev) {
   // the message doesn't @ you
   let followed = false;
   let kind;
-  if (ck === "im") kind = "direct";
+  // A note to yourself is an @-mention wherever it's written, a DM included: a DM's kind says someone wrote to you.
+  // In a DM it's about that conversation (keyed by it, the answer goes there); in a channel, its thread like any @.
+  if (self) {
+    kind = "mention";
+    if (ck !== "im" && ck !== "mpim" && !small && threadsOn()) joinThread(ev.channel, ev.thread_ts || ev.ts);
+  } else if (ck === "im") kind = "direct";
   else if (ck === "mpim") {
     if (settings.groupDMs === false) return;
     kind = "direct";
@@ -460,7 +473,7 @@ async function onMessage(ev) {
   // Replies go in the message's thread, except a DM's or a small channel's top level, which is a conversation already.
   // An @-mention in a small channel too: keyed apart, a colleague's un-@'d answer right under it would be another
   // conversation, and a task following the mention would never hear it.
-  const whole = kind === "direct" || small || followed;
+  const whole = kind === "direct" || small || followed || (self && (ck === "im" || ck === "mpim"));
   const threadTs = ev.thread_ts || (whole ? undefined : ev.ts);
   const who = await nameOf(ev.user);
   const files = await download(ev);
@@ -480,10 +493,10 @@ async function onMessage(ev) {
       // @-mentioned in, the thread
       key: whole && !ev.thread_ts ? ev.channel : `${ev.channel}/${threadTs}`,
       actor: ev.user,
-      title: `${who}: ${text.split("\n")[0].replace(/\*\*/g, "").slice(0, 80)}`,
+      title: `${self ? T("我给自己", "Note to self") : who}: ${text.split("\n")[0].replace(/\*\*/g, "").slice(0, 80)}`,
       text: text + (files.length ? `\n\n${files.map((f) => (f.path ? `[附件] ${f.path}` : `[附件没下] ${f.name}：${f.error}`)).join("\n")}` : ""),
       url: `${ws_.url}/archives/${ev.channel}/p${ev.ts.replace(".", "")}`,
-      data: { channel: ev.channel, channelType: ck, place, user: ev.user, userName: who, ts: ev.ts, threadTs, text: raw, files, workspace: ws_.url, context },
+      data: { channel: ev.channel, channelType: ck, place, user: ev.user, userName: who, ts: ev.ts, threadTs, text: raw, files, workspace: ws_.url, context, ...(self && { toSelf: true }) },
       // An answer goes out as you: subscribers that reply should mean to
       reply: { kind: "slack-me.send", data: { channel: ev.channel, threadTs } },
     },
@@ -652,7 +665,9 @@ async function onGerdrEvent(e) {
   if (d.threadTs) args.push("--thread-ts", String(d.threadTs));
   if (ws_) args.unshift("--workspace", ws_.url);
   try {
+    justSent.set(String(d.channel), Date.now());
     await slackctl(args);
+    justSent.set(String(d.channel), Date.now());
   } catch (err) {
     log("send failed", err.message);
     status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));

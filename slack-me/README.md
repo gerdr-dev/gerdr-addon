@@ -26,7 +26,7 @@
 | source/kind | 什么时候 | key |
 |---|---|---|
 | `slack-me/direct` | 有人私聊你（几个人的群私聊也算，设置里可关） | 私聊频道 id；thread 里是 `频道/thread_ts` |
-| `slack-me/mention` | 频道里有人 @ 你（设置里打开才有） | `频道/thread_ts`；小频道里同下 |
+| `slack-me/mention` | 频道里有人 @ 你（设置里打开才有）；还有你自己 @ 自己的消息，在哪说的都算（私聊里也是），当成给自己的待办，`data.toSelf` 为 true，私聊里 key 是私聊 id | `频道/thread_ts`；小频道里同下 |
 | `slack-me/thread` | 频道里你说过话、或被 @ 过的消息列（thread），之后别人不 @ 你的回话（设置「参与过的消息列也收」，默认开） | `频道/thread_ts`，和 @ 你那条一样 |
 | `slack-me/channel` | 小频道里有人说话（设置「小频道全收」填了人数才有）；或者大频道里你刚在顶层说过话，之后「说话后接着收」那么多分钟里别人在顶层说的（默认 30 分钟）。都不用 @ 你 | 频道 id；小频道的 thread 里是 `频道/thread_ts` |
 | `slack-me/reaction` | 别人给**你发的消息**点了表情（私聊、群私聊、小频道，或频道里你参与的消息列） | 和那段对话的消息一样：私聊顶层是频道 id，thread 里是 `频道/thread_ts` |

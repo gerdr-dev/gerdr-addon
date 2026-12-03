@@ -1,6 +1,6 @@
 {
   "name": "Slack 私聊（我的账号）",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "收别人发给你本人的 Slack 私聊，变成 Gerdr 事件；回复以你本人的身份发出。不用建 app，用你在 Slack 桌面版的登录（要装 slackctl）。",
   "icon": "icon.svg",
   "service": {
@@ -18,7 +18,7 @@
     {
       "kind": "mention",
       "title": "Slack 频道里 @ 了我",
-      "description": "频道里有人 @ 你（要在设置里打开）",
+      "description": "频道里有人 @ 你（要在设置里打开）；你自己 @ 自己的消息不管在哪（私聊里也是）都发成这个，data.toSelf 为 true",
       "reply": "slack-me.send"
     },
     {
