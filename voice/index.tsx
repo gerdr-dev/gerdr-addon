@@ -2112,6 +2112,8 @@ export default defineAddon({
         values.oaPreset === "openai" || values.oaPreset === "custom" ? ["oaVoice"] : ["sfVoice", ...(values.sfVoice === "custom" ? ["oaVoice"] : [])];
       return (
         <div className="space-y-2.5">
+          {/* For both halves' buttons, so above them; easy to miss at the end of the long form */}
+          <Field name="showInComposer" />
           <Field name="enableInput" />
           {listening && (
             <div className="space-y-2.5 border-l-2 border-border pl-2.5">
