@@ -1,6 +1,6 @@
 {
   "name": "语音",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "按住 🎤（电脑上按住右 Option / 右 Alt）说话（豆包，或硅基流动 / OpenAI 兼容接口识别，边说边进输入框），文字进输入框；点喇叭听回复（豆包、小米 MiMo、Azure、硅基流动 / OpenAI 兼容任选），长按输入框旁的 🔊 打开自动朗读：agent 做完就念，几个并行时排队、不重复。输入和朗读各有开关。",
   "icon": "icon.svg",
   "screenshots": [],
@@ -133,8 +133,8 @@
       "key": "listenInComposer",
       "title": "🔊 显示在输入框",
       "type": "boolean",
-      "default": true,
-      "description": "关掉后输入框旁不再有 🔊，自动朗读照常念：输入 /autoread 开关自动朗读，/read 念最新回复。消息旁的 🔊 不受影响。"
+      "default": false,
+      "description": "默认不显示。打开后输入框旁有 🔊：点一下念最新回复，长按开关自动朗读。不显示时自动朗读照常念：输入 /autoread 开关自动朗读，/read 念最新回复。消息旁的 🔊 不受影响。"
     },
     {
       "key": "ttsProvider",
@@ -702,7 +702,7 @@
         },
         "listenInComposer": {
           "title": "🔊 in the composer",
-          "description": "Off: no 🔊 by the composer; auto read still reads. Type /autoread to turn auto read on / off, /read to hear the latest reply. The 🔊 beside each message stays."
+          "description": "Off by default. On: a 🔊 by the composer, tap to read the latest reply, hold to turn auto read on / off. Off, auto read still reads: type /autoread to turn it on / off, /read to hear the latest reply. The 🔊 beside each message stays."
         }
       }
     }

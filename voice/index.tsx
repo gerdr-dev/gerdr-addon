@@ -1723,7 +1723,7 @@ export default defineAddon({
     // micInComposer / listenInComposer off hide that half's buttons only: the talk key, auto read and the slash
     // commands below go on working
     const micShown = () => g.settings.get<boolean>("micInComposer") !== false;
-    const listenShown = () => g.settings.get<boolean>("listenInComposer") !== false;
+    const listenShown = () => g.settings.get<boolean>("listenInComposer") === true; // off by default
     const halves = [
       // "Hold to talk" over the field is for a phone, where the bar's mic is a small target under a thumb; with a
       // mouse the mic is easy to hit and the hint in the middle of an empty field is only in the way
