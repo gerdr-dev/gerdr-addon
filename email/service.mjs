@@ -1129,19 +1129,56 @@ function remember(key, entry) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Receiving
+// Accounts: the `accounts` setting is a JSON list, one entry per mailbox, each with its own connection. Every event's
+// key starts with the mailbox's address, so a subscriber takes one mailbox with a key pattern (`me@gmail.com/*`): a
+// work project's panel takes the work mailbox, a personal one the personal mailbox.
 
 let settings = {};
-let account = null; // resolveServers()
-let generation = 0;
-let conn = null;
 let stopping = false;
-let wake = null; // resolves the wait between attempts early (settings changed)
+const runners = new Map(); // address → runner
 
-const me = () => settings.email.trim().toLowerCase();
+function parseAccounts(v) {
+  let list = v;
+  if (typeof v === "string") {
+    try {
+      list = v.trim() ? JSON.parse(v) : [];
+    } catch {
+      log("accounts setting is not JSON");
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list
+    .filter((a) => a && typeof a === "object")
+    .map((a) => ({ ...a, email: String(a.email || "").trim() }))
+    .filter((a) => {
+      const k = a.email.toLowerCase();
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+}
 
-function allowed(addr) {
-  const list = String(settings.allow || "")
+const credsOK = (a) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email) && String(a.password || "").length > 0;
+
+// One status line for all mailboxes in Settings, and each mailbox's own for the add-on's settings layout.
+function report() {
+  const list = [...runners.values()].map((r) => ({ email: r.acct.email, state: r.state, text: r.text, label: r.server?.label || "" }));
+  out({ type: "message", data: { type: "accounts", list } });
+  if (!list.length) return status(T("在设置里添加一个邮箱", "Add a mailbox in settings"));
+  if (list.length === 1) return status(list[0].text);
+  const ok = list.filter((x) => x.state === "ok");
+  const bad = list.filter((x) => x.state !== "ok");
+  status(
+    [ok.length ? T(`${ok.length} 个邮箱已连上（${ok.map((x) => x.email).join("、")}）`, `${ok.length} connected (${ok.map((x) => x.email).join(", ")})`) : "", ...bad.map((x) => `${x.email}：${x.text}`)]
+      .filter(Boolean)
+      .join(T("；", "; ")),
+  );
+}
+
+function allowed(acct, addr) {
+  const list = String(acct.allow || "")
     .split(/[,\s;，]+/)
     .map((x) => x.trim().toLowerCase())
     .filter(Boolean);
@@ -1164,11 +1201,11 @@ function safeName(s) {
   return String(s || "file").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_").slice(0, 120) || "file";
 }
 
-async function saveAttachments(uid, atts, truncated) {
+async function saveAttachments(me, uid, atts, truncated) {
   const limit = Number(settings.maxFileMB ?? 20) * MB;
   const files = [];
   const day = new Date().toISOString().slice(0, 10);
-  const dir = path.join(DATA, "files", day);
+  const dir = path.join(DATA, "files", safeName(me), day);
   for (const [i, a] of atts.entries()) {
     // Small inline images are signatures and logos, not what the mail is about.
     if (a.cid && a.disposition !== "attachment" && a.type.startsWith("image/") && (a.content?.length || 0) < 20 * 1024) continue;
@@ -1207,7 +1244,10 @@ function cutBytes(s, n) {
   return s.slice(0, lo) + CUT();
 }
 
-async function handleMail(uid, raw, truncated) {
+const sentKey = (me, id) => `${me}|${id}`;
+
+async function handleMail(acct, server, uid, raw, truncated) {
+  const me = acct.email.toLowerCase();
   const root = parsePart(raw);
   const h = root.h;
   const from = parseAddrs(decodeWords(h1(h, "from")))[0] || { name: "", addr: "" };
@@ -1215,19 +1255,20 @@ async function handleMail(uid, raw, truncated) {
   const to = parseAddrs(decodeWords((h.to || []).join(", ")));
   const cc = parseAddrs(decodeWords((h.cc || []).join(", ")));
   const subject = decodeWords(h1(h, "subject")).replace(/\s+/g, " ").trim();
-  const messageId = ids(h1(h, "message-id"))[0] || `uid-${uid}@${account.imap.host}`;
+  const messageId = ids(h1(h, "message-id"))[0] || `uid-${uid}@${server.imap.host}`;
   const inReplyTo = ids(h1(h, "in-reply-to"))[0] || "";
   const references = ids((h.references || []).join(" "));
   const thread = references[0] || inReplyTo || messageId;
 
-  if (store.sent.includes(messageId)) return "own";
+  // What this mailbox sent itself (a copy back through Cc); mail another of the person's mailboxes sent is news here.
+  if (store.sent.includes(sentKey(me, messageId))) return "own";
   if (!from.addr) return "no sender";
-  if (!allowed(from.addr)) return "not allowed";
+  if (!allowed(acct, from.addr)) return "not allowed";
   if (settings.skipBulk !== false && isBulk(h)) return "bulk";
 
   const { text, atts } = collect(root);
   const { main, quoted } = splitQuoted(text);
-  const files = await saveAttachments(uid, atts, truncated);
+  const files = await saveAttachments(me, uid, atts, truncated);
   const who = from.name || from.addr;
   const date = Date.parse(h1(h, "date")) || Date.now();
 
@@ -1238,22 +1279,22 @@ async function handleMail(uid, raw, truncated) {
   const room = 19_000 - Buffer.byteLength(subjLine + fileLines) - 20;
   const fullText = [subjLine, cutBytes(body, room), fileLines].filter(Boolean).join("\n\n");
 
-  const key = `${me()}/${thread}`;
+  const key = `${me}/${thread}`;
   const context = (store.threads[key]?.msgs || []).slice(-5);
-  remember(key, { who, me: from.addr.toLowerCase() === me(), text: body.slice(0, 600), at: date });
+  remember(key, { who, me: from.addr.toLowerCase() === me, text: body.slice(0, 600), at: date });
 
-  // Reply to the sender (or their Reply-To); the others on the mail are not copied by default.
+  // Reply to the sender (or their Reply-To), from the mailbox it came to; the others on the mail aren't copied.
   const replyAddrs = replyTo.length ? replyTo : [from];
   const replySubject = /^(re|回复|答复|回覆)\s*[:：]/i.test(subject) ? subject : `Re: ${subject}`;
   const url =
-    account.provider === "gmail"
-      ? `https://mail.google.com/mail/u/${encodeURIComponent(me())}/#search/rfc822msgid%3A${encodeURIComponent(messageId)}`
+    server.provider === "gmail"
+      ? `https://mail.google.com/mail/u/${encodeURIComponent(me)}/#search/rfc822msgid%3A${encodeURIComponent(messageId)}`
       : undefined;
 
   out({
     type: "event",
     event: {
-      id: `email:${me()}:${messageId}`,
+      id: `email:${me}:${messageId}`,
       kind: "mail",
       key,
       actor: from.addr.toLowerCase(),
@@ -1262,8 +1303,8 @@ async function handleMail(uid, raw, truncated) {
       url,
       at: date,
       data: {
-        account: me(),
-        folder: settings.folder || "INBOX",
+        account: me,
+        folder: acct.folder || "INBOX",
         uid,
         messageId,
         threadId: thread,
@@ -1275,7 +1316,7 @@ async function handleMail(uid, raw, truncated) {
         cc: cc.length ? cc.map((a) => a.addr) : undefined,
         subject,
         date: new Date(date).toISOString(),
-        place: T("邮件", "Email"),
+        place: T(`邮件（${me}）`, `Email (${me})`),
         text: body,
         quoted: quoted ? quoted.slice(0, 4000) : undefined,
         files,
@@ -1284,6 +1325,7 @@ async function handleMail(uid, raw, truncated) {
       reply: {
         kind: "email.send",
         data: {
+          from: me,
           to: replyAddrs.map((a) => a.addr),
           subject: replySubject,
           inReplyTo: messageId,
@@ -1296,115 +1338,142 @@ async function handleMail(uid, raw, truncated) {
   return "event";
 }
 
-async function checkNew(c, box) {
-  const uids = (await c.searchUids(`UID ${box.last + 1}:*`)).filter((u) => u > box.last);
-  if (!uids.length) return;
-  // After a long time offline, only the newest mail: a flood of old ones would bury what matters.
-  const take = uids.slice(-30);
-  if (take.length < uids.length) log(`skipping ${uids.length - take.length} older new mails`);
-  const sizes = new Map((await c.fetch(take.join(","), "UID RFC822.SIZE")).map((x) => [x.uid, x.size]));
-  const cap = Math.min(60, Math.max(5, Number(settings.maxFileMB ?? 20) + 5)) * MB;
-  for (const uid of take) {
-    const size = sizes.get(uid) || 0;
-    const truncated = size > cap;
-    const [m] = await c.fetch(String(uid), truncated ? "UID BODY.PEEK[]<0.2097152>" : "UID BODY.PEEK[]");
-    if (m?.body) {
-      try {
-        const r = await handleMail(uid, m.body, truncated);
-        log("mail", uid, r);
-      } catch (e) {
-        log("mail", uid, "failed:", e.stack || e.message);
-      }
-    }
-    box.last = Math.max(box.last, uid);
-    saveStore();
-  }
-}
+// What changes a mailbox's connection; its name and allow list are read as mail comes.
+const connKey = (a) => JSON.stringify([a.email.toLowerCase(), a.password, a.username || "", a.imapServer || "", a.smtpServer || "", a.folder || "", Boolean(a.off)]);
 
-function credsOK() {
-  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(settings.email || "").trim()) && String(settings.password || "").length > 0;
-}
+function startRunner(acct) {
+  const r = {
+    acct,
+    key: connKey(acct),
+    state: "connecting",
+    text: T("连接中…", "Connecting…"),
+    server: null,
+    conn: null,
+    stopped: false,
+    wake: null,
+  };
+  const set = (state, text) => {
+    r.state = state;
+    r.text = text;
+    if (!r.stopped) report();
+  };
+  const waitOrWake = (ms) =>
+    new Promise((resolve) => {
+      const t = setTimeout(resolve, ms);
+      r.wake = () => {
+        clearTimeout(t);
+        resolve();
+      };
+    });
+  r.stop = () => {
+    r.stopped = true;
+    r.wake?.();
+    r.conn?.close();
+  };
 
-function waitOrWake(ms) {
-  return new Promise((resolve) => {
-    const t = setTimeout(resolve, ms);
-    wake = () => {
-      clearTimeout(t);
-      resolve();
-    };
-  });
-}
-
-async function runLoop() {
-  const gen = ++generation;
-  conn?.close();
-  conn = null;
-  wake?.();
-  let backoff = 5000;
-  await loadStore();
-  while (!stopping && gen === generation) {
-    if (!credsOK()) {
-      status(T("在设置里填邮箱地址和密码后连接", "Fill in the email address and password in settings to connect"));
-      return;
-    }
-    let c;
-    try {
-      account = await resolveServers(settings);
-      if (gen !== generation) return;
-      status(T(`连接 ${account.imap.host}…`, `Connecting to ${account.imap.host}…`));
-      c = await Imap.connect(account.imap);
-      conn = c;
-      if (gen !== generation) return c.close();
-      try {
-        await c.login(account.user, settings.password);
-      } catch (e) {
-        if (e instanceof ImapError) throw Object.assign(new Error(`${T("登录失败", "Sign-in failed")}（${e.message}）：${account.authHint}`), { auth: true });
-        throw e;
-      }
-      const folder = settings.folder?.trim() || "INBOX";
-      const sel = await c.select(folder);
-      const id = `${me()}|${account.imap.host}|${folder}`;
-      let box = store.boxes[id];
-      if (!box || box.uidValidity !== sel.uidValidity) {
-        let last = sel.uidNext ? sel.uidNext - 1 : 0;
-        if (!sel.uidNext && sel.exists) last = Math.max(0, ...(await c.searchUids("ALL")));
-        box = store.boxes[id] = { uidValidity: sel.uidValidity, last };
-        saveStore();
-        log("starting from uid", last);
-      }
-      backoff = 5000;
-      const canIdle = c.caps.has("IDLE");
-      status(T(`已连上 ${settings.email.trim()}（${account.label}），有新邮件会变成事件`, `Connected to ${settings.email.trim()} (${account.label}); new mail becomes events`));
-      log("connected", account.imap.host, account.imap.port, "idle:", canIdle);
-      while (!stopping && gen === generation && !c.closed) {
-        await checkNew(c, box);
-        if (canIdle) await c.idle(9 * 60_000);
-        else {
-          await waitOrWake(60_000);
-          if (gen !== generation) break;
-          await c.cmd("NOOP");
+  const checkNew = async (c, box) => {
+    const uids = (await c.searchUids(`UID ${box.last + 1}:*`)).filter((u) => u > box.last);
+    if (!uids.length) return;
+    // After a long time offline, only the newest mail: a flood of old ones would bury what matters.
+    const take = uids.slice(-30);
+    if (take.length < uids.length) log(r.acct.email, `skipping ${uids.length - take.length} older new mails`);
+    const sizes = new Map((await c.fetch(take.join(","), "UID RFC822.SIZE")).map((x) => [x.uid, x.size]));
+    const cap = Math.min(60, Math.max(5, Number(settings.maxFileMB ?? 20) + 5)) * MB;
+    for (const uid of take) {
+      if (r.stopped) return;
+      const truncated = (sizes.get(uid) || 0) > cap;
+      const [m] = await c.fetch(String(uid), truncated ? "UID BODY.PEEK[]<0.2097152>" : "UID BODY.PEEK[]");
+      if (m?.body) {
+        try {
+          log(r.acct.email, "mail", uid, await handleMail(r.acct, r.server, uid, m.body, truncated));
+        } catch (e) {
+          log(r.acct.email, "mail", uid, "failed:", e.stack || e.message);
         }
       }
-      c.close();
-    } catch (e) {
-      c?.close();
-      if (stopping || gen !== generation) return;
-      log("error", e.stack || e.message);
-      if (e.permanent) {
-        status(e.message);
-        return;
-      }
-      if (e.auth) {
-        // Retrying a wrong password soon gets accounts locked: wait long, or for the settings to change.
-        status(e.message);
-        await waitOrWake(30 * 60_000);
-        continue;
-      }
-      status(T(`${e.message}，${Math.round(backoff / 1000)} 秒后重连…`, `${e.message}; reconnecting in ${Math.round(backoff / 1000)}s…`));
-      await waitOrWake(backoff);
-      backoff = Math.min(backoff * 2, 5 * 60_000);
+      box.last = Math.max(box.last, uid);
+      saveStore();
     }
+  };
+
+  const loop = async () => {
+    await loadStore();
+    let backoff = 5000;
+    const acct = r.acct;
+    const me = acct.email.toLowerCase();
+    if (acct.off) return set("off", T("已暂停", "Paused"));
+    if (!credsOK(acct)) return set("error", T("邮箱地址或密码没填", "Address or password missing"));
+    while (!r.stopped && !stopping) {
+      let c;
+      try {
+        r.server = await resolveServers(acct);
+        if (r.stopped) return;
+        set("connecting", T(`连接 ${r.server.imap.host}…`, `Connecting to ${r.server.imap.host}…`));
+        c = r.conn = await Imap.connect(r.server.imap);
+        if (r.stopped) return c.close();
+        try {
+          await c.login(r.server.user, acct.password);
+        } catch (e) {
+          if (e instanceof ImapError) throw Object.assign(new Error(`${T("登录失败", "Sign-in failed")}（${e.message}）：${r.server.authHint}`), { auth: true });
+          throw e;
+        }
+        const folder = acct.folder?.trim() || "INBOX";
+        const sel = await c.select(folder);
+        const id = `${me}|${r.server.imap.host}|${folder}`;
+        let box = store.boxes[id];
+        if (!box || box.uidValidity !== sel.uidValidity) {
+          let last = sel.uidNext ? sel.uidNext - 1 : 0;
+          if (!sel.uidNext && sel.exists) last = Math.max(0, ...(await c.searchUids("ALL")));
+          box = store.boxes[id] = { uidValidity: sel.uidValidity, last };
+          saveStore();
+          log(acct.email, "starting from uid", last);
+        }
+        backoff = 5000;
+        const canIdle = c.caps.has("IDLE");
+        set("ok", T(`已连上 ${acct.email}（${r.server.label}），有新邮件会变成事件`, `Connected to ${acct.email} (${r.server.label}); new mail becomes events`));
+        log(acct.email, "connected", r.server.imap.host, r.server.imap.port, "idle:", canIdle);
+        while (!r.stopped && !stopping && !c.closed) {
+          await checkNew(c, box);
+          if (canIdle) await c.idle(9 * 60_000);
+          else {
+            await waitOrWake(60_000);
+            if (r.stopped) break;
+            await c.cmd("NOOP");
+          }
+        }
+        c.close();
+      } catch (e) {
+        c?.close();
+        if (stopping || r.stopped) return;
+        log(acct.email, "error", e.stack || e.message);
+        if (e.permanent) return set("error", e.message);
+        if (e.auth) {
+          // Retrying a wrong password soon gets accounts locked: wait long, or for the settings to change.
+          set("error", e.message);
+          await waitOrWake(30 * 60_000);
+          continue;
+        }
+        set("error", T(`${e.message}，${Math.round(backoff / 1000)} 秒后重连…`, `${e.message}; reconnecting in ${Math.round(backoff / 1000)}s…`));
+        await waitOrWake(backoff);
+        backoff = Math.min(backoff * 2, 5 * 60_000);
+      }
+    }
+  };
+  loop().catch((e) => log(acct.email, "loop crashed", e.stack || e.message));
+  return r;
+}
+
+function applyAccounts() {
+  const list = parseAccounts(settings.accounts);
+  const want = new Map(list.map((a) => [a.email.toLowerCase(), a]));
+  for (const [k, r] of runners) {
+    const a = want.get(k);
+    if (!a || connKey(a) !== r.key) {
+      r.stop();
+      runners.delete(k);
+    } else r.acct = a; // name / allow changed: no reconnect
   }
+  for (const [k, a] of want) if (!runners.has(k)) runners.set(k, startRunner(a));
+  report();
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1416,32 +1485,48 @@ const asList = (v) =>
     .filter(Boolean)
     .flatMap((x) => parseAddrs(x));
 
-async function saveToSent(raw) {
+async function saveToSent(server, acct, raw) {
   let c;
   try {
-    c = await Imap.connect(account.imap);
-    await c.login(account.user, settings.password);
+    c = await Imap.connect(server.imap);
+    await c.login(server.user, acct.password);
     const boxes = await c.list();
     const sent =
       boxes.find((b) => b.flags.includes("\\sent")) ||
       boxes.find((b) => /^(sent|sent messages|sent items|sent mail|已发送|已發送|已发邮件|&XfJT0ZAB-|&XfJSIJZk-)$/i.test(b.name.split(/[/.]/).pop()));
-    if (!sent) return log("no Sent folder found");
+    if (!sent) return log(acct.email, "no Sent folder found");
     await c.append(sent.name, raw);
   } catch (e) {
-    log("save to Sent failed:", e.message);
+    log(acct.email, "save to Sent failed:", e.message);
   } finally {
     c?.close();
   }
 }
 
+// The mailbox to send from: `from` (or `account`) when given, else the only one; with several and none named, the
+// first, so a reply never silently goes out from the wrong one when the event said which.
+function pickAccount(d) {
+  const list = parseAccounts(settings.accounts).filter((a) => !a.off);
+  if (!list.length) throw new Error(T("还没在设置里添加邮箱", "No mailbox in settings yet"));
+  const want = String(d.from || d.account || "").trim();
+  if (want) {
+    const addr = (parseAddrs(want)[0]?.addr || want).toLowerCase();
+    const a = list.find((x) => x.email.toLowerCase() === addr);
+    if (!a) throw new Error(T(`没有 ${addr} 这个邮箱（设置里有：${list.map((x) => x.email).join("、")}）`, `No mailbox ${addr} (set up: ${list.map((x) => x.email).join(", ")})`));
+    return a;
+  }
+  return list[0];
+}
+
 async function sendMail(d) {
-  if (!credsOK()) throw new Error(T("还没在设置里填邮箱和密码", "No email address / password in settings yet"));
-  account ||= await resolveServers(settings);
+  const acct = pickAccount(d);
+  if (!credsOK(acct)) throw new Error(T(`${acct.email} 的密码没填`, `No password for ${acct.email}`));
+  const server = runners.get(acct.email.toLowerCase())?.server || (await resolveServers(acct));
   const to = asList(d.to);
   const cc = asList(d.cc);
   const bcc = asList(d.bcc);
   if (!to.length) throw new Error(T("没有收件人（to）", "No recipient (to)"));
-  const from = { name: String(settings.name || "").trim(), addr: settings.email.trim() };
+  const from = { name: String(acct.name || "").trim(), addr: acct.email };
   const { messageId, raw } = await buildMessage({
     from,
     to,
@@ -1454,13 +1539,13 @@ async function sendMail(d) {
     attachments: Array.isArray(d.attachments) ? d.attachments : d.attachments ? [d.attachments] : [],
   });
   const rcpts = [...new Set([...to, ...cc, ...bcc].map((a) => a.addr))];
-  await smtpSend(account.smtp, account.user, settings.password, from.addr, rcpts, raw);
-  store.sent.push(messageId);
+  await smtpSend(server.smtp, server.user, acct.password, from.addr, rcpts, raw);
+  store.sent.push(sentKey(acct.email.toLowerCase(), messageId));
   store.sent = store.sent.slice(-300);
   if (d.thread) remember(String(d.thread), { who: from.name || from.addr, me: true, text: String(d.text || "").slice(0, 600), at: Date.now() });
   saveStore();
-  log("sent", messageId, "to", rcpts.join(","));
-  if (settings.saveSent !== false && !account.keepsSent) await saveToSent(raw);
+  log(acct.email, "sent", messageId, "to", rcpts.join(","));
+  if (settings.saveSent !== false && !server.keepsSent) await saveToSent(server, acct, raw);
 }
 
 async function onGerdrEvent(e) {
@@ -1474,9 +1559,8 @@ async function onGerdrEvent(e) {
     await sendMail(d);
   } catch (err) {
     log("send failed", err.stack || err.message);
-    const old = lastStatus;
     status(T(`发信失败：${err.message}`, `Couldn't send: ${err.message}`));
-    setTimeout(() => lastStatus.startsWith(T("发信失败", "Couldn't send")) && status(old), 5 * 60_000).unref();
+    setTimeout(() => report(), 5 * 60_000).unref();
   }
 }
 
@@ -1503,15 +1587,11 @@ if (isMain) {
     if (m.type === "hello") {
       if (m.lang) zh = m.lang === "zh";
     } else if (m.type === "settings") {
-      const prev = settings;
-      const first = !gotSettings;
       gotSettings = true;
-      settings = { folder: "INBOX", maxFileMB: 20, skipBulk: true, saveSent: true, ...(m.settings ?? {}) };
-      const conn_ = ["email", "password", "username", "imapServer", "smtpServer", "folder"];
-      if (first || conn_.some((k) => prev[k] !== settings[k])) {
-        account = null;
-        runLoop().catch((e) => log("loop crashed", e.stack || e.message));
-      }
+      settings = { maxFileMB: 20, skipBulk: true, saveSent: true, ...(m.settings ?? {}) };
+      applyAccounts();
+    } else if (m.type === "message" && m.data?.type === "accounts?") {
+      report();
     } else if (m.type === "event" && m.event) {
       onGerdrEvent(m.event).catch((e) => log("send failed", e.message));
     }
@@ -1519,9 +1599,7 @@ if (isMain) {
 
   rl.on("close", () => {
     stopping = true;
-    generation++;
-    wake?.();
-    conn?.close();
+    for (const r of runners.values()) r.stop();
     setTimeout(() => process.exit(0), 300);
   });
 }
