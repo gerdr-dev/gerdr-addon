@@ -1416,7 +1416,8 @@ export default defineAddon({
       if (!st.recording) return;
       const dx = x - pressAt.x;
       const dy = pressAt.y - y;
-      const swipe = dy > 60 && dy >= dx ? "cancel" : dx > 60 ? "right" : "";
+      // 40 px either way: at 60 a thumb on the mic had to reach too far
+      const swipe = dy > 40 && dy >= dx ? "cancel" : dx > 40 ? "right" : "";
       if (swipe !== st.swipe) {
         const was = st.swipe;
         put({ swipe });
@@ -1846,7 +1847,7 @@ export default defineAddon({
         raf = requestAnimationFrame(draw);
         return () => cancelAnimationFrame(raf);
       }, []);
-      return <canvas ref={cv} className={g.ui.cn("block h-4 min-w-0 flex-1", muted ? "text-muted-foreground/50" : "text-bad")} />;
+      return <canvas ref={cv} className={g.ui.cn("block h-4 w-24 shrink-0", muted ? "text-muted-foreground/50" : "text-bad")} />;
     }
 
     // The recording bubble's border, breathing red. animate-pulse only dims to 50%, which over a thin red line barely
@@ -1864,7 +1865,7 @@ export default defineAddon({
         );
         return () => a?.cancel();
       }, []);
-      return <span ref={el} className="pointer-events-none absolute -inset-px rounded-2xl border border-bad" />;
+      return <span ref={el} className="pointer-events-none absolute -inset-px rounded-full border border-bad" />;
     }
 
     function Bar() {
@@ -1880,12 +1881,12 @@ export default defineAddon({
         return (
           <div
             className={g.ui.cn(
-              // Same box as the recording bubble (px-3 py-2): this one takes its place, and a taller one read as a jump
-              "pointer-events-none fixed z-50 rounded-2xl border border-border/60 bg-background px-3 py-2 text-sm shadow-xl",
-              !anchor && "bottom-32 left-1/2 w-[min(92vw,28rem)] -translate-x-1/2",
+              // Same box as the recording bubble (px-3 py-1.5): this one takes its place, and a taller one read as a jump
+              "pointer-events-none fixed z-50 rounded-full border border-border/60 bg-background px-3 py-1.5 text-sm shadow-xl",
+              !anchor && "bottom-32 left-1/2 max-w-[min(92vw,28rem)] -translate-x-1/2",
               s.note.bad ? "text-bad" : "text-muted-foreground",
             )}
-            style={anchor ? { left: anchor.left, width: anchor.width, bottom: anchor.bottom } : undefined}
+            style={anchor ? { left: anchor.left, maxWidth: anchor.width, bottom: anchor.bottom } : undefined}
           >
             {s.note.text}
           </div>
@@ -1897,14 +1898,16 @@ export default defineAddon({
       if (s.recording || s.busy) {
         const sec = s.recording ? Math.floor((Date.now() - s.since) / 1000) : 0;
         // The words go into the composer only (its draft is kept by the server, so they survive a dropped connection or
-        // a reload); a second copy here read as doubled text. The bubble says how long and what letting go does
+        // a reload); a second copy here read as doubled text. The bubble says how long and what letting go does.
+        // It is as wide as its content, at the composer's left edge: stretched over the whole composer, a wide window
+        // drew a long empty strip of dotted waveform
         return (
           <div
             className={g.ui.cn(
-              "pointer-events-none fixed z-50 rounded-2xl border border-border/60 bg-background px-3 py-2 shadow-xl",
-              !anchor && "bottom-32 left-1/2 w-[min(92vw,28rem)] -translate-x-1/2",
+              "pointer-events-none fixed z-50 rounded-full border border-border/60 bg-background px-3 py-1.5 shadow-xl",
+              !anchor && "bottom-32 left-1/2 max-w-[min(92vw,28rem)] -translate-x-1/2",
             )}
-            style={anchor ? { left: anchor.left, width: anchor.width, bottom: anchor.bottom } : undefined}
+            style={anchor ? { left: anchor.left, maxWidth: anchor.width, bottom: anchor.bottom } : undefined}
           >
             {/* While recording the border breathes red over the grey one (a layer of its own, so only the border
                 pulses, not the words); it goes grey again while the finger is on "cancel" */}
@@ -1932,7 +1935,7 @@ export default defineAddon({
                         s.swipe === "right" && "opacity-30",
                       )}
                     >
-                      {T("上滑取消", "Up: cancel")}
+                      {T("↑ 取消", "↑ cancel")}
                     </span>
                     <span
                       className={g.ui.cn(
@@ -1941,7 +1944,7 @@ export default defineAddon({
                         s.swipe === "cancel" && "opacity-30",
                       )}
                     >
-                      {sendsOnRelease(s) ? T("右滑编辑", "Right: edit") : T("右滑发送", "Right: send")}
+                      {sendsOnRelease(s) ? T("→ 编辑", "→ edit") : T("→ 发送", "→ send")}
                     </span>
                   </span>
                   )}
