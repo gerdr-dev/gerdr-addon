@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.13.0",
+  "version": "1.13.1",
   "description": "Talk to an existing Gerdr agent or start a standalone call with a live voice model. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": [
@@ -142,8 +142,8 @@
       "key": "showInComposer",
       "title": "Show in the composer",
       "type": "boolean",
-      "default": true,
-      "description": "Off: no call button in the composer; type /call there to start a call with that conversation's agent, and /call again to hang up."
+      "default": false,
+      "description": "Off by default. On: a call button in the composer. Either way, type /call there to call that conversation's agent, and /call again to hang up."
     }
   ],
   "i18n": {
@@ -193,7 +193,7 @@
         },
         "showInComposer": {
           "title": "显示在输入框",
-          "description": "关掉后输入框里不再有通话按钮；在输入框输入 /call 和这个会话的 agent 通话，再输一次 /call 挂断。"
+          "description": "默认不显示。打开后输入框里有通话按钮。不管开没开，在输入框输入 /call 都能和这个会话的 agent 通话，再输一次 /call 挂断。"
         }
       }
     }

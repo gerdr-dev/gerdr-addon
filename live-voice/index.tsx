@@ -862,7 +862,7 @@ export default defineAddon({
       }),
     ];
     // The composer's call button, while showInComposer is on. A settings change doesn't re-run setup: look every second
-    const shown = () => g.settings.get<boolean>("showInComposer") !== false;
+    const shown = () => g.settings.get<boolean>("showInComposer") === true; // off by default: /call reaches it
     let offButton: (() => void) | undefined;
     const syncButton = () => {
       if (shown() && !offButton)
