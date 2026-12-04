@@ -46,6 +46,7 @@ let backoff = 1000;
 let reconnectTimer = null;
 let lastImport = 0;
 const names = new Map(); // user id → display name
+const byName = new Map(); // a name someone goes by (display / real / user name) → user id, for @-mentions going out
 const kinds = new Map(); // channel id → { kind: "im" | "mpim" | "channel", members?, name?, at }
 const KIND_TTL = 3600_000; // people join and leave channels: a channel's size is asked again after this
 let connectedAt = 0; // when this process first heard Slack: a thread started after it has been seen whole, live
@@ -136,6 +137,7 @@ async function nameOf(user) {
   try {
     const j = await api("users.info", { user });
     n = j.user?.profile?.display_name || j.user?.real_name || j.user?.name || user;
+    for (const a of [j.user?.profile?.display_name, j.user?.real_name, j.user?.profile?.real_name, j.user?.name]) if (a) byName.set(a, user);
   } catch {}
   names.set(user, n);
   return n;
@@ -661,7 +663,8 @@ async function onGerdrEvent(e) {
     }
   }
   if (!d.channel || !d.text) return log("slack-me.send without channel / text, from", e.source);
-  const args = ["message", "send", String(d.channel), slackMarks(String(d.text))];
+  const text = await mentions(String(d.text), String(d.channel), d.threadTs && String(d.threadTs));
+  const args = ["message", "send", String(d.channel), slackMarks(text)];
   if (d.threadTs) args.push("--thread-ts", String(d.threadTs));
   if (ws_) args.unshift("--workspace", ws_.url);
   try {
@@ -672,6 +675,32 @@ async function onGerdrEvent(e) {
     log("send failed", err.message);
     status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
   }
+}
+
+// Agents read mentions as "@Clark (Ran Ya)" (readable() turns <@U…> into names) and write them back that way, which
+// Slack posts as plain text that notifies nobody (2026-12-04). So "@<name>" of someone known — anyone whose name was
+// looked up, plus the people in the thread / recent channel talk it goes to — becomes <@U…> again, longest name first
+// ("@Clark (Ran Ya)" before "@Clark"). <@U…> written by the agent passes through as it is.
+async function mentions(text, channel, threadTs) {
+  if (!text.includes("@") || !ws_) return text;
+  try {
+    const j = threadTs
+      ? await api("conversations.replies", { channel, ts: threadTs, limit: "200" })
+      : await api("conversations.history", { channel, limit: "50" });
+    const users = new Set((j.messages ?? []).flatMap((m) => [m.user, ...[...(m.text ?? "").matchAll(/<@([UW][A-Z0-9]+)/g)].map((x) => x[1])]));
+    await Promise.all([...users].filter(Boolean).map(nameOf));
+  } catch (err) {
+    log("mentions: couldn't read who is there", err.message);
+  }
+  for (const [id, n] of names) if (n && n !== id && !byName.has(n)) byName.set(n, id);
+  const all = [...byName.keys()].sort((a, b) => b.length - a.length);
+  if (!all.length) return text;
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(^|[^<\\w])@(${all.map(esc).join("|")})(?![\\w])`, "g");
+  return text
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+    .map((part, i) => (i % 2 ? part : part.replace(re, (_, pre, n) => `${pre}<@${byName.get(n)}>`)))
+    .join("");
 }
 
 // Where `to` means: a message link (its thread: thread_ts when it has one, else the message itself), an event id

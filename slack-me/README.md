@@ -50,6 +50,7 @@ thread 的 key 和 @ 你那条一样，所以跟着那条 @ 的任务也能听�
 你自己发的、bot 发的不算。`actor` 是发消息的人的 member ID，`data`：`{ channel, channelType, place, user, userName, ts, threadTs, text, files, workspace }`。
 `place` 是这段对话在哪、给人看的：`私聊`、`群私聊`、`#频道名 的消息列`、`#频道名`（小频道顶层），显示回复发去哪时用它，别只写对方名字 —— 「回给 某人」会被当成私聊。
 事件的 `text` / `title` 和 `data.context` 里，`<@U…>` 换成了 `@人名`；`data.text` 是 Slack 的原文，ID 还在。
+发出去时反过来：`slack-me.send` 的 text 里写 `@人名`（事件里看到的那个名字，或对方的真名 / 用户名），只要这人认得（收到过他的消息，或者在发去的那个 thread / 频道最近说过话），就换回 `<@U…>`，对方会收到提醒；直接写 `<@U…>` 也行。
 
 故意没叫 `dm`：`dm` 在 Gerdr 里的意思是「我自己发给我的 bot 的私信」，[在聊天里审批](../remote-answer) 这类插件会往最近一条 `dm` 的对话里发审批、把回复当成你的答复。
 别人私聊你不是这种对话，混进去会把审批发给同事。
