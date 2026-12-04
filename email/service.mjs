@@ -1473,6 +1473,8 @@ function applyAccounts() {
     } else r.acct = a; // name / allow changed: no reconnect
   }
   for (const [k, a] of want) if (!runners.has(k)) runners.set(k, startRunner(a));
+  // The mailboxes as choices for subscribers (a project's panel takes only the personal one): keys start with them.
+  out({ type: "scopes", scopes: list.map((a) => ({ kind: "mail", key: `${a.email.toLowerCase()}/*`, title: a.name ? `${a.email}（${a.name}）` : a.email })) });
   report();
 }
 
