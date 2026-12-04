@@ -1,6 +1,6 @@
 {
   "name": "语音",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "按住 🎤（电脑上按住右 Option / 右 Alt）说话（豆包，或硅基流动 / OpenAI 兼容接口识别，边说边进输入框），文字进输入框；点喇叭听回复（豆包、小米 MiMo、Azure、硅基流动 / OpenAI 兼容任选），长按输入框旁的 🔊 打开自动朗读：agent 做完就念，几个并行时排队、不重复。输入和朗读各有开关。",
   "icon": "icon.svg",
   "screenshots": [],
@@ -11,6 +11,13 @@
       "type": "boolean",
       "default": true,
       "description": "按住说话，上滑取消。手机上输入框中间的「按住说话」松手就发送，📎 右边的 🎤 松手放进输入框，右滑则反过来；下面的「松手就发送」两个各有开关，每台设备各自设。"
+    },
+    {
+      "key": "micInComposer",
+      "title": "🎤 显示在输入框",
+      "type": "boolean",
+      "default": true,
+      "description": "关掉后输入框里不再有 🎤 和「按住说话」，电脑上按住右 Option / 右 Alt 照样能说。"
     },
     {
       "key": "asrProvider",
@@ -123,11 +130,11 @@
       "description": "消息旁的 🔊 念那一条；输入框旁的 🔊：点一下念最新回复，长按开关自动朗读。"
     },
     {
-      "key": "showInComposer",
-      "title": "显示在输入框",
+      "key": "listenInComposer",
+      "title": "🔊 显示在输入框",
       "type": "boolean",
       "default": true,
-      "description": "关掉后输入框里不再有 🎤、「按住说话」和 🔊，功能照常：电脑上按住右 Option / 右 Alt 说话，输入 /autoread 开关自动朗读，/read 念最新回复。"
+      "description": "关掉后输入框旁不再有 🔊，自动朗读照常念：输入 /autoread 开关自动朗读，/read 念最新回复。消息旁的 🔊 不受影响。"
     },
     {
       "key": "ttsProvider",
@@ -689,9 +696,13 @@
           "title": "Speed",
           "description": "How much faster than normal: 0 is normal, negative is slower."
         },
-        "showInComposer": {
-          "title": "Show in the composer",
-          "description": "Off: no 🎤, \"Hold to talk\" or 🔊 in the composer; the features still work: hold right Option / right Alt to talk on a computer, type /autoread to turn auto read on / off, /read to hear the latest reply."
+        "micInComposer": {
+          "title": "🎤 in the composer",
+          "description": "Off: no 🎤 or \"Hold to talk\" in the composer; holding right Option / right Alt still talks on a computer."
+        },
+        "listenInComposer": {
+          "title": "🔊 in the composer",
+          "description": "Off: no 🔊 by the composer; auto read still reads. Type /autoread to turn auto read on / off, /read to hear the latest reply. The 🔊 beside each message stays."
         }
       }
     }

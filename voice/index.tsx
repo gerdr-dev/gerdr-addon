@@ -1720,16 +1720,18 @@ export default defineAddon({
 
     // Each half's buttons exist while its switch is on. A settings change doesn't re-run setup, so look again every
     // second (cheap: two reads) and add or take away the buttons
-    // showInComposer off hides the buttons only: the talk key, auto read and the slash commands below go on working
-    const inComposer = () => g.settings.get<boolean>("showInComposer") !== false;
+    // micInComposer / listenInComposer off hide that half's buttons only: the talk key, auto read and the slash
+    // commands below go on working
+    const micShown = () => g.settings.get<boolean>("micInComposer") !== false;
+    const listenShown = () => g.settings.get<boolean>("listenInComposer") !== false;
     const halves = [
       // "Hold to talk" over the field is for a phone, where the bar's mic is a small target under a thumb; with a
       // mouse the mic is easy to hit and the hint in the middle of an empty field is only in the way
       {
-        on: () => inputOn() && inComposer(),
+        on: () => inputOn() && micShown(),
         make: () => (matchMedia("(pointer: coarse)").matches ? [micAction(), g.slot("composerInput", TalkSpot)] : [micAction()]),
       },
-      { on: () => outputOn() && inComposer(), make: () => [listenAction()], output: true },
+      { on: () => outputOn() && listenShown(), make: () => [listenAction()], output: true },
     ].map((h) => ({ ...h, offs: [] as Dispose[] }));
     const syncHalves = () => {
       for (const h of halves) {
@@ -2112,11 +2114,10 @@ export default defineAddon({
         values.oaPreset === "openai" || values.oaPreset === "custom" ? ["oaVoice"] : ["sfVoice", ...(values.sfVoice === "custom" ? ["oaVoice"] : [])];
       return (
         <div className="space-y-2.5">
-          {/* For both halves' buttons, so above them; easy to miss at the end of the long form */}
-          <Field name="showInComposer" />
           <Field name="enableInput" />
           {listening && (
             <div className="space-y-2.5 border-l-2 border-border pl-2.5">
+              <Field name="micInComposer" />
               <Field name="asrProvider" />
               {(oaInInput ? [...oaConn, "oaAsrModel"] : ["doubaoKey", "doubaoAppId"]).map((k) => (
                 <Field key={k} name={k} />
@@ -2139,6 +2140,7 @@ export default defineAddon({
           <Field name="enableOutput" />
           {values.enableOutput !== false && (
             <div className="space-y-2.5 border-l-2 border-border pl-2.5">
+              <Field name="listenInComposer" />
               <Field name="ttsProvider" />
               {(values.ttsProvider === "mimo"
                 ? ["mimoKey", "mimoVoice", "mimoStyle", "mimoModel", "mimoBaseURL"]
