@@ -1868,6 +1868,15 @@ export default defineAddon({
       return <span ref={el} className="pointer-events-none absolute -inset-px rounded-full border border-bad" />;
     }
 
+    // Where the bubble sits over the composer: at its left edge on a wide screen, centred on a phone, where the pill
+    // takes most of the width and a left-aligned one left a ragged gap on the right. Centred, it needs width:
+    // max-content, as a fixed box with only `left` set shrinks to the space right of it and wrapped at half the screen
+    function bubbleAt(anchor: { left: number; width: number; bottom: number } | null) {
+      if (!anchor) return undefined;
+      if (window.innerWidth >= 768) return { left: anchor.left, maxWidth: anchor.width, bottom: anchor.bottom };
+      return { left: anchor.left + anchor.width / 2, transform: "translateX(-50%)", width: "max-content", maxWidth: anchor.width, bottom: anchor.bottom };
+    }
+
     function Bar() {
       const s = useSt();
       const anchor = useBoxRect(s.anchorEl, !!(s.recording || s.busy || s.note));
@@ -1886,7 +1895,7 @@ export default defineAddon({
               !anchor && "bottom-32 left-1/2 max-w-[min(92vw,28rem)] -translate-x-1/2",
               s.note.bad ? "text-bad" : "text-muted-foreground",
             )}
-            style={anchor ? { left: anchor.left, maxWidth: anchor.width, bottom: anchor.bottom } : undefined}
+            style={bubbleAt(anchor)}
           >
             {s.note.text}
           </div>
@@ -1907,7 +1916,7 @@ export default defineAddon({
               "pointer-events-none fixed z-50 rounded-full border border-border/60 bg-background px-3 py-1.5 shadow-xl",
               !anchor && "bottom-32 left-1/2 max-w-[min(92vw,28rem)] -translate-x-1/2",
             )}
-            style={anchor ? { left: anchor.left, maxWidth: anchor.width, bottom: anchor.bottom } : undefined}
+            style={bubbleAt(anchor)}
           >
             {/* While recording the border breathes red over the grey one (a layer of its own, so only the border
                 pulses, not the words); it goes grey again while the finger is on "cancel" */}
