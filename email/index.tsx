@@ -129,6 +129,7 @@ export default defineAddon({
       const list = parse(values.accounts);
       const [, tick] = useState(0);
       const [editing, setEditing] = useState<number | "new" | null>(list.length ? null : "new");
+      const [removing, setRemoving] = useState<number | null>(null);
       useEffect(() => {
         const f = () => tick((n: number) => n + 1);
         subs.add(f);
@@ -172,14 +173,26 @@ export default defineAddon({
                 <g.ui.Button variant="ghost" size="icon-sm" title={t("编辑", "Edit")} onClick={() => setEditing(i)}>
                   <g.icons.Pencil className="size-3.5" />
                 </g.ui.Button>
-                <g.ui.Button
-                  variant="ghost"
-                  size="icon-sm"
-                  title={t("删除", "Remove")}
-                  onClick={() => confirm(t(`删除 ${a.email}？`, `Remove ${a.email}?`)) && save(list.filter((_, j) => j !== i))}
-                >
-                  <g.icons.Trash2 className="size-3.5" />
-                </g.ui.Button>
+                {/* Confirmed in a popover by the button, not the system dialog, which looks foreign in the window */}
+                <g.ui.Popover open={removing === i} onOpenChange={(o) => setRemoving(o ? i : null)}>
+                  <g.ui.PopoverTrigger asChild>
+                    <g.ui.Button variant="ghost" size="icon-sm" title={t("删除", "Remove")}>
+                      <g.icons.Trash2 className="size-3.5" />
+                    </g.ui.Button>
+                  </g.ui.PopoverTrigger>
+                  <g.ui.PopoverContent side="bottom" align="end" className="w-64 space-y-2.5 p-3">
+                    <p className="text-[13px]">{t(`删除 ${a.email}？`, `Remove ${a.email}?`)}</p>
+                    <p className="text-[11px] text-muted-foreground">{t("不再收这个邮箱的邮件，密码也一起删掉。", "Its mail stops coming in, and its password is removed.")}</p>
+                    <div className="flex justify-end gap-2">
+                      <g.ui.Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>
+                        {t("取消", "Cancel")}
+                      </g.ui.Button>
+                      <g.ui.Button size="sm" variant="destructive" onClick={() => (setRemoving(null), save(list.filter((_, j) => j !== i)))}>
+                        {t("删除", "Remove")}
+                      </g.ui.Button>
+                    </div>
+                  </g.ui.PopoverContent>
+                </g.ui.Popover>
               </div>
             ),
           )}
