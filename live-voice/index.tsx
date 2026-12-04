@@ -498,6 +498,12 @@ export default defineAddon({
       call.end();
     }
 
+    // /call: a call to this conversation's agent, or hang up the one going on (whichever conversation it is with)
+    function toggleCall(sessionId: string) {
+      if (state.phase === "idle") return openConversation(sessionId);
+      if (state.phase !== "closing") hangUp();
+    }
+
     function setOpen(open: boolean) {
       update({ open });
     }
@@ -821,6 +827,7 @@ export default defineAddon({
           <Field name="pace" />
           <Field name="brief" />
           <Field name="contextChars" />
+          <Field name="showInComposer" />
           <div className="text-[11px] text-muted-foreground">
             {home
               ? t(
@@ -838,12 +845,15 @@ export default defineAddon({
       g.slot("overlay", CallDialog),
       g.slot("railButton", RailButton),
       g.command({ id: "live-voice.open", title, run: openStandalone }),
-      g.composerAction({
-        id: "live-voice.conversation",
-        title: t("语音接入当前会话", "Talk to this agent"),
-        icon: <icons.AudioLines className="size-4" />,
-        run: ({ sessionId }) => openConversation(sessionId),
-      }),
+      ...(g.slashCommand
+        ? [
+            g.slashCommand({
+              name: "call",
+              description: t("和这个会话的 agent 语音通话；通话中再输一次就挂断", "Call this conversation's agent; again during the call: hang up"),
+              run: ({ sessionId }) => toggleCall(sessionId),
+            }),
+          ]
+        : []),
       g.on("turn", (turn) => {
         if (turn.sessionId === state.target?.id) void conversation?.turnEnded();
       }),
@@ -851,6 +861,24 @@ export default defineAddon({
         if (!g.sessions.voiceReplies && session.id === state.target?.id) conversation?.waitingForInput();
       }),
     ];
+    // The composer's call button, while showInComposer is on. A settings change doesn't re-run setup: look every second
+    const shown = () => g.settings.get<boolean>("showInComposer") !== false;
+    let offButton: (() => void) | undefined;
+    const syncButton = () => {
+      if (shown() && !offButton)
+        offButton = g.composerAction({
+          id: "live-voice.conversation",
+          title: t("语音接入当前会话", "Talk to this agent"),
+          icon: <icons.AudioLines className="size-4" />,
+          run: ({ sessionId }) => openConversation(sessionId),
+        });
+      else if (!shown() && offButton) {
+        offButton();
+        offButton = undefined;
+      }
+    };
+    syncButton();
+    const buttonTimer = setInterval(syncButton, 1000);
     const shutdown = () => {
       detachConversation();
       call?.end();
@@ -862,6 +890,8 @@ export default defineAddon({
     return () => {
       window.removeEventListener("pagehide", shutdown);
       shutdown();
+      clearInterval(buttonTimer);
+      offButton?.();
       offs.forEach((off) => off());
     };
   },

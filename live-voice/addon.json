@@ -1,6 +1,6 @@
 {
   "name": "Live voice",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "Talk to an existing Gerdr agent or start a standalone call with a live voice model. See both voices in one waveform.",
   "icon": "icon.svg",
   "screenshots": [
@@ -137,6 +137,13 @@
       "max": 20000,
       "unit": "characters",
       "description": "When a call connects, the conversation's latest messages (yours and the agent's) go to the voice model as background, up to this many characters, so it knows what you were just talking about. 0: none. More makes it know more of the chat, but a call takes longer to settle and is likelier to start talking on its own."
+    },
+    {
+      "key": "showInComposer",
+      "title": "Show in the composer",
+      "type": "boolean",
+      "default": true,
+      "description": "Off: no call button in the composer; type /call there to start a call with that conversation's agent, and /call again to hang up."
     }
   ],
   "i18n": {
@@ -183,6 +190,10 @@
           "title": "通话带上的最近对话",
           "unit": "字",
           "description": "接通时把这条会话最近的对话（你和 agent 双方说的）作为背景交给语音模型，最多这么多字，它就知道刚才在聊什么；0 就不带。带得越多它知道得越多，但接通后要更久才稳定，也更容易一接通就自己说话。"
+        },
+        "showInComposer": {
+          "title": "显示在输入框",
+          "description": "关掉后输入框里不再有通话按钮；在输入框输入 /call 和这个会话的 agent 通话，再输一次 /call 挂断。"
         }
       }
     }

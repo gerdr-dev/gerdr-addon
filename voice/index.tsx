@@ -1720,14 +1720,16 @@ export default defineAddon({
 
     // Each half's buttons exist while its switch is on. A settings change doesn't re-run setup, so look again every
     // second (cheap: two reads) and add or take away the buttons
+    // showInComposer off hides the buttons only: the talk key, auto read and the slash commands below go on working
+    const inComposer = () => g.settings.get<boolean>("showInComposer") !== false;
     const halves = [
       // "Hold to talk" over the field is for a phone, where the bar's mic is a small target under a thumb; with a
       // mouse the mic is easy to hit and the hint in the middle of an empty field is only in the way
       {
-        on: inputOn,
+        on: () => inputOn() && inComposer(),
         make: () => (matchMedia("(pointer: coarse)").matches ? [micAction(), g.slot("composerInput", TalkSpot)] : [micAction()]),
       },
-      { on: outputOn, make: () => [listenAction()] },
+      { on: () => outputOn() && inComposer(), make: () => [listenAction()], output: true },
     ].map((h) => ({ ...h, offs: [] as Dispose[] }));
     const syncHalves = () => {
       for (const h of halves) {
@@ -1735,7 +1737,7 @@ export default defineAddon({
         else if (!h.on() && h.offs.length) {
           h.offs.forEach((f) => f());
           h.offs = [];
-          if (h.on === outputOn) {
+          if (h.output && !outputOn()) {
             stopPlaying();
             put({ queue: [] });
           }
@@ -1744,6 +1746,30 @@ export default defineAddon({
     };
     syncHalves();
     const halvesTimer = setInterval(syncHalves, 1000);
+
+    // The 🔊's two jobs as slash commands, for when the buttons are hidden (or a hold is awkward). Older Gerdr: none
+    const offReadOff = () => T("朗读在设置里关着", "Reading aloud is off in settings");
+    const slashOffs: Dispose[] = g.slashCommand
+      ? [
+          g.slashCommand({
+            name: "autoread",
+            description: T("开关自动朗读：agent 做完就念（这台设备）", "Auto read on / off: finished replies are read to you (this device)"),
+            run: () => {
+              if (!outputOn()) return void g.notify(offReadOff());
+              setAuto(!st.auto);
+            },
+          }),
+          g.slashCommand({
+            name: "read",
+            description: T("念这个会话的最新回复（正在念：停下）", "Read this conversation's latest reply (reading: stop)"),
+            run: (ctx) => {
+              if (!outputOn()) return void g.notify(offReadOff());
+              if (st.playing && st.playing.session === ctx.sessionId) return stopPlaying();
+              readLatest(ctx.sessionId).catch(fail);
+            },
+          }),
+        ]
+      : [];
 
     // The player: while something plays, or auto read has replies waiting. Big buttons, for a phone in a car mount
     /** The composer box's place on screen, measured every frame while shown: it grows with its text, moves with the keyboard. */
@@ -2142,6 +2168,7 @@ export default defineAddon({
       spotCss.remove();
       clearInterval(halvesTimer);
       for (const h of halves) h.offs.forEach((f) => f());
+      slashOffs.forEach((f) => f());
       [offTurn, offWait, offPreview, offRead, offBar, offSettings].forEach((f) => f());
       subs.clear();
     };
