@@ -1,0 +1,120 @@
+{
+  "name": "邮件",
+  "version": "0.1.0",
+  "description": "收到的邮件变成 Gerdr 事件，回复从你的邮箱发出；agent 也能用它发新邮件。只要邮箱地址和密码（客户端专用密码 / 授权码），服务器按地址自动识别：Gmail、飞书邮箱、Lark、阿里 / 腾讯 / 网易企业邮、QQ、163、iCloud，和其它支持 IMAP 的邮箱。",
+  "icon": "icon.svg",
+  "service": {
+    "command": "node",
+    "args": ["service.mjs"],
+    "events": ["*/email.send"]
+  },
+  "emits": [
+    {
+      "kind": "mail",
+      "title": "收到邮件",
+      "description": "收件箱来了新邮件（默认跳过订阅、群发和自动回复）；同一封邮件的往来回复是同一个 key",
+      "reply": "email.send"
+    }
+  ],
+  "settings": [
+    {
+      "key": "email",
+      "title": "邮箱地址",
+      "type": "string",
+      "default": "",
+      "description": "例如 you@gmail.com、you@company.com。服务器按地址自动找，找不到时在下面「IMAP 服务器」里填。"
+    },
+    {
+      "key": "password",
+      "title": "密码",
+      "type": "secret",
+      "default": "",
+      "description": "大多数邮箱要用客户端专用密码，不是登录密码：Gmail 是应用专用密码（myaccount.google.com/apppasswords），飞书邮箱是「第三方客户端专用密码」，QQ / 163 是授权码。"
+    },
+    {
+      "key": "name",
+      "title": "发件人名字",
+      "type": "string",
+      "default": "",
+      "description": "回信时对方看到的名字。空着 = 只显示邮箱地址。"
+    },
+    {
+      "key": "allow",
+      "title": "只收这些人的邮件",
+      "type": "string",
+      "default": "",
+      "description": "邮箱地址或 @域名，逗号分隔（例如 boss@a.com, @mycompany.com）。空着 = 谁的都收。邮件内容会交给 agent，谁都能给你发邮件，建议填上。"
+    },
+    {
+      "key": "skipBulk",
+      "title": "跳过订阅和群发邮件",
+      "type": "boolean",
+      "default": true,
+      "description": "带退订链接、邮件列表、自动回复的邮件不变成事件。"
+    },
+    {
+      "key": "maxFileMB",
+      "title": "附件大小上限",
+      "type": "number",
+      "default": 20,
+      "min": 0,
+      "max": 50,
+      "unit": "MB",
+      "description": "邮件里的附件下到本机，路径放进事件。0 = 不下。"
+    },
+    {
+      "key": "saveSent",
+      "title": "回信存进「已发送」",
+      "type": "boolean",
+      "default": true,
+      "description": "发出的邮件放一份到邮箱的「已发送」文件夹（Gmail、iCloud 自己会存，不重复放）。看到重复了就关掉。"
+    },
+    {
+      "key": "folder",
+      "title": "收哪个文件夹",
+      "type": "string",
+      "default": "INBOX",
+      "description": "默认收件箱。可以填一个过滤规则归进去的文件夹，只把那里的邮件交给 agent。"
+    },
+    {
+      "key": "imapServer",
+      "title": "IMAP 服务器（可选）",
+      "type": "string",
+      "default": "",
+      "description": "主机:端口，例如 imap.example.com:993。空着 = 自动识别。993 是 SSL，其它端口用 STARTTLS。"
+    },
+    {
+      "key": "smtpServer",
+      "title": "SMTP 服务器（可选）",
+      "type": "string",
+      "default": "",
+      "description": "主机:端口，例如 smtp.example.com:465。空着 = 自动识别。465 是 SSL，其它端口（587）用 STARTTLS。"
+    },
+    {
+      "key": "username",
+      "title": "登录用户名（可选）",
+      "type": "string",
+      "default": "",
+      "description": "空着 = 用邮箱地址登录。只有服务器要别的用户名时才填。"
+    }
+  ],
+  "i18n": {
+    "en": {
+      "name": "Email",
+      "description": "Incoming mail becomes Gerdr events; replies go out from your mailbox, and agents can send new mail through it. Just the address and a password (an app password); the servers are found from the address: Gmail, Feishu / Lark Mail, Alibaba / Tencent / NetEase business mail, QQ, 163, iCloud, and any other mailbox with IMAP.",
+      "settings": {
+        "email": { "title": "Email address", "description": "e.g. you@gmail.com, you@company.com. Servers are found from it; if not, fill in IMAP server below." },
+        "password": { "title": "Password", "description": "Most providers need an app password, not your sign-in password: Gmail's app passwords (myaccount.google.com/apppasswords), Feishu / Lark Mail's third-party client password, QQ / 163's authorization code." },
+        "name": { "title": "Sender name", "description": "The name people see on your replies. Empty: just the address." },
+        "allow": { "title": "Only mail from", "description": "Addresses or @domains, comma separated (boss@a.com, @mycompany.com). Empty = everyone. Mail reaches agents and anyone can email you: set this if you can." },
+        "skipBulk": { "title": "Skip newsletters and bulk mail", "description": "Mail with an unsubscribe link, from a mailing list, or an auto-reply doesn't become an event." },
+        "maxFileMB": { "title": "Attachment size limit", "unit": "MB", "description": "Attachments are downloaded and their paths put in the event. 0 = don't." },
+        "saveSent": { "title": "Keep replies in Sent", "description": "A copy of what goes out is put in your Sent folder (Gmail and iCloud keep one themselves, so not there). Turn off if you see duplicates." },
+        "folder": { "title": "Folder", "description": "The inbox by default. A folder your filters sort mail into hands agents only that mail." },
+        "imapServer": { "title": "IMAP server (optional)", "description": "host:port, e.g. imap.example.com:993. Empty = found automatically. 993 is SSL, other ports use STARTTLS." },
+        "smtpServer": { "title": "SMTP server (optional)", "description": "host:port, e.g. smtp.example.com:465. Empty = found automatically. 465 is SSL, other ports (587) use STARTTLS." },
+        "username": { "title": "Sign-in name (optional)", "description": "Empty = sign in with the email address. Only when the server wants another name." }
+      }
+    }
+  }
+}
