@@ -1799,7 +1799,7 @@ export default defineAddon({
     // The bubble's waveform: the mic's loudness over the last couple of seconds, newest on the right, so you can see
     // it hears you (and how loud) before any words show up. Drawn on a canvas from requestAnimationFrame, outside
     // React: the bubble itself only re-renders twice a second for the timer
-    const BAR = 2, GAP = 2, STEP_MS = 50; // a new bar every 50 ms: scrolls at the same speed at any frame rate
+    const BAR = 3, GAP = 3, STEP_MS = 50; // a new bar every 50 ms: scrolls at the same speed at any frame rate
     function Wave({ muted }: { muted: boolean }) {
       const cv = g.React.useRef<HTMLCanvasElement | null>(null);
       useEffect(() => {
@@ -1838,7 +1838,7 @@ export default defineAddon({
           g2.fillStyle = getComputedStyle(c).color; // the theme's token via the text-* class, not a fixed colour
           const x0 = w - hist.length * (BAR + GAP) + GAP;
           hist.forEach((v, i) => {
-            const bh = Math.max(2, v * h);
+            const bh = Math.max(BAR, v * h); // silence is a row of round dots
             g2.beginPath();
             g2.roundRect(x0 + i * (BAR + GAP), (h - bh) / 2, BAR, bh, BAR / 2);
             g2.fill();
@@ -1847,26 +1847,12 @@ export default defineAddon({
         raf = requestAnimationFrame(draw);
         return () => cancelAnimationFrame(raf);
       }, []);
-      return <canvas ref={cv} className={g.ui.cn("block h-4 w-24 shrink-0", muted ? "text-muted-foreground/50" : "text-bad")} />;
+      return <canvas ref={cv} className={g.ui.cn("block h-4 w-14 shrink-0", muted ? "text-white/40" : "text-white")} />;
     }
 
-    // The recording bubble's border, breathing red. animate-pulse only dims to 50%, which over a thin red line barely
-    // read; this goes nearly out and back. Web Animations, started once on mount: no keyframes to
-    // register with the in-browser Tailwind, and the bubble re-rendering every second doesn't restart it
-    function RecBorder() {
-      const el = g.React.useRef<HTMLSpanElement | null>(null);
-      g.React.useEffect(() => {
-        const a = el.current?.animate(
-          [
-            { opacity: 1 },
-            { opacity: 0.24 },
-          ],
-          { duration: 900, direction: "alternate", iterations: Infinity, easing: "ease-in-out" },
-        );
-        return () => a?.cancel();
-      }, []);
-      return <span ref={el} className="pointer-events-none absolute -inset-px rounded-full border border-bad" />;
-    }
+    // The recording / recognizing / note bubble: a dark pill, the same in light and dark themes (like a phone's call
+    // pill), so the red waveform capsule on it reads as "recording" at a glance
+    const PILL = "pointer-events-none fixed z-50 origin-bottom overflow-hidden rounded-full bg-zinc-950 text-white shadow-xl shadow-black/30 ring-1 ring-white/10";
 
     // Where the bubble sits over the composer: at its left edge on a wide screen, centred on a phone, where the pill
     // takes most of the width and a left-aligned one left a ragged gap on the right. Centred, it needs width:
@@ -1874,7 +1860,7 @@ export default defineAddon({
     function bubbleAt(anchor: { left: number; width: number; bottom: number } | null) {
       if (!anchor) return undefined;
       if (window.innerWidth >= 768) return { left: anchor.left, maxWidth: anchor.width, bottom: anchor.bottom };
-      return { left: anchor.left + anchor.width / 2, transform: "translateX(-50%)", width: "max-content", maxWidth: anchor.width, bottom: anchor.bottom };
+      return { left: anchor.left + anchor.width / 2, translate: "-50% 0", width: "max-content", maxWidth: anchor.width, bottom: anchor.bottom };
     }
 
     function Bar() {
@@ -1886,14 +1872,65 @@ export default defineAddon({
         const t = setInterval(() => tick((n) => n + 1), 500);
         return () => clearInterval(t);
       }, [s.recording]);
+            // On leaving, the last bubble stays drawn until it has faded out
+      const box = g.React.useRef<HTMLDivElement | null>(null);
+      const last = g.React.useRef<any>(null);
+      const bubble = bubbleNode(s, anchor, box);
+      const [, bump] = useState(0);
+      if (bubble) last.current = bubble;
+      const shown = bubble ?? last.current;
+      const entered = g.React.useRef(false);
+      // Coming in: a small bubble rising from the composer and growing into the pill, with a slight overshoot; leaving
+      // is the same in reverse, shrinking back down. Web Animations on `scale` / `translate`, not Tailwind keyframes
+      // (nothing to register with the in-browser Tailwind).
+      // It grows out of the middle of its bottom edge (origin-bottom). Centring on a phone is done with `translate`,
+      // which applies after `scale`, so that middle is the middle you see; with transform: translateX(-50%) it was the
+      // box's left edge, and the bubble grew out of its bottom-right corner. The y offset is added onto that translate
+      // (composite "add") instead of replacing it.
+      // Changing state (recording → recognizing → a note) just changes size: an eased width, tried with `width` and
+      // with a clip-path reveal, made long notes wrap and unwrap or flash, and wasn't worth it
+      g.React.useLayoutEffect(() => {
+        const el = box.current;
+        if (!el || !shown) return void (entered.current = false);
+        if (entered.current) return;
+        entered.current = true;
+        const o = { duration: 280, easing: "cubic-bezier(.34,1.45,.64,1)" };
+        el.animate([{ opacity: 0, scale: "0.35" }, { opacity: 1, offset: 0.4 }, { opacity: 1, scale: "1" }], o);
+        el.animate([{ translate: "0 14px" }, { translate: "0 0" }], { ...o, composite: "add" });
+      }, [!!shown]);
+      useEffect(() => {
+        if (bubble || !last.current) return;
+        const done = () => {
+          last.current = null;
+          bump((n) => n + 1);
+        };
+        const el = box.current;
+        if (!el) return done();
+        const o = { duration: 170, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" as const };
+        const a = el.animate([{ opacity: 1, scale: "1" }, { opacity: 0, scale: "0.4" }], o);
+        const b = el.animate([{ translate: "0 0" }, { translate: "0 12px" }], { ...o, composite: "add" });
+        a.onfinish = done;
+        return () => {
+          a.cancel();
+          b.cancel();
+        };
+      }, [!!bubble]);
+      if (shown) return shown;
+      return playingBar(s);
+    }
+
+    // The bubble over the composer while recording, recognizing, or showing a note; null when there is none
+    function bubbleNode(s: ReturnType<typeof useSt>, anchor: ReturnType<typeof useBoxRect>, box: { current: HTMLDivElement | null }) {
       if (s.note && !s.recording && !s.busy) {
         return (
           <div
+            ref={box}
             className={g.ui.cn(
               // Same box as the recording bubble (px-3 py-1.5): this one takes its place, and a taller one read as a jump
-              "pointer-events-none fixed z-50 rounded-full border border-border/60 bg-background px-3 py-1.5 text-sm shadow-xl",
+              PILL,
+              "px-4 py-2.5 text-sm",
               !anchor && "bottom-32 left-1/2 max-w-[min(92vw,28rem)] -translate-x-1/2",
-              s.note.bad ? "text-bad" : "text-muted-foreground",
+              s.note.bad ? "text-bad" : "text-white/80",
             )}
             style={bubbleAt(anchor)}
           >
@@ -1910,70 +1947,81 @@ export default defineAddon({
         // a reload); a second copy here read as doubled text. The bubble says how long and what letting go does.
         // It is as wide as its content, at the composer's left edge: stretched over the whole composer, a wide window
         // drew a long empty strip of dotted waveform
+        const cancel = s.swipe === "cancel";
         return (
           <div
+            ref={box}
             className={g.ui.cn(
-              "pointer-events-none fixed z-50 rounded-full border border-border/60 bg-background px-3 py-1.5 shadow-xl",
+              PILL,
+              "flex items-center gap-3",
+              // A fixed height while recording, so the red capsule (h-7) sits 8px from the top, bottom and right
+              // alike: with the height left to the text, the gap above it drifted from the one on its right
+              s.recording ? "h-11 pl-3.5 pr-2" : "py-2.5 pl-4 pr-4",
               !anchor && "bottom-32 left-1/2 max-w-[min(92vw,28rem)] -translate-x-1/2",
             )}
             style={bubbleAt(anchor)}
           >
-            {/* While recording the border breathes red over the grey one (a layer of its own, so only the border
-                pulses, not the words); it goes grey again while the finger is on "cancel" */}
-            {s.recording && s.swipe !== "cancel" && (
-              <RecBorder />
-            )}
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              {s.recording ? (
-                <>
-                  <span className={g.ui.cn("size-2 rounded-full", s.swipe === "cancel" ? "bg-muted-foreground" : "bg-bad")} />
-                  <span className="tabular-nums">
+            {s.recording ? (
+              <>
+                {/* Two lines on the left, like a call pill's: how long it has run as the headline (grey while the finger
+                    is on "cancel"), and what the gestures do as one small grey line under it. The hints were the
+                    headline once, with the time small above: the order read backwards. The hint line never wraps */}
+                <div className="flex min-w-0 flex-col gap-1">
+                  <span className={g.ui.cn("text-sm font-medium leading-none tabular-nums transition-colors duration-150", cancel && "text-white/50")}>
                     {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, "0")}
                   </span>
-                  <Wave muted={s.swipe === "cancel"} />
                   {s.via === "key" ? (
-                    <span className="shrink-0">{T("松开放进输入框 · Esc 取消", "Let go: into the composer · Esc: cancel")}</span>
+                    <span className="truncate whitespace-nowrap text-[11px] leading-tight text-white/50">
+                      {T("松开放进输入框 · Esc 取消", "Let go: into the composer · Esc: cancel")}
+                    </span>
                   ) : (
-                  /* Both hints stay put (same words, same weight: nothing shifts as the finger moves); the one the
-                      finger is on lights up and the other fades */
-                  <span className="flex shrink-0 items-center gap-2">
-                    <span
-                      className={g.ui.cn(
-                        "transition-[color,opacity] duration-150",
-                        s.swipe === "cancel" && "text-bad",
-                        s.swipe === "right" && "opacity-30",
-                      )}
-                    >
-                      {T("↑ 取消", "↑ cancel")}
+                    /* Both hints stay put (same words: nothing shifts as the finger moves); the one the finger is on
+                        lights up */
+                    <span className="shrink-0 whitespace-nowrap text-[11px] leading-tight text-white/50">
+                      <span className={g.ui.cn("transition-colors duration-150", cancel && "font-medium text-bad")}>{T("上滑取消", "Swipe up: cancel")}</span>
+                      {" · "}
+                      <span className={g.ui.cn("transition-colors duration-150", s.swipe === "right" && "font-medium text-brand")}>
+                        {sendsOnRelease(s) ? T("右滑编辑", "Swipe right: edit") : T("右滑发送", "Swipe right: send")}
+                      </span>
                     </span>
-                    <span
-                      className={g.ui.cn(
-                        "transition-[color,opacity] duration-150",
-                        s.swipe === "right" && "text-brand",
-                        s.swipe === "cancel" && "opacity-30",
-                      )}
-                    >
-                      {sendsOnRelease(s) ? T("→ 编辑", "→ edit") : T("→ 发送", "→ send")}
-                    </span>
-                  </span>
                   )}
-                </>
-              ) : (
-                <>
-                  <I.LoaderCircle className="size-3 animate-spin" />
-                  {fixing
-                    ? !s.sending
-                      ? T("最后一句纠错中…", "Fixing the last sentence…")
-                      : T("最后一句纠错后发送…", "Fixing the last sentence, then sending…")
-                    : !s.sending
-                      ? T("识别中…", "Recognizing…")
-                      : T("识别完就发送…", "Recognizing, then sending…")}
-                </>
-              )}
-            </div>
+                </div>
+                {/* On the right, the live waveform in white on a capsule whose colour says what letting go does now:
+                    red, recording as usual; grey with an ✕, cancel; blue, the right swipe (edit / send). The hint
+                    words alone lighting up were easy to miss under a finger */}
+                <div
+                  className={g.ui.cn(
+                    "relative flex h-7 shrink-0 items-center rounded-full px-2.5 transition-colors duration-150",
+                    cancel ? "bg-white/15" : s.swipe === "right" ? "bg-brand" : "bg-bad",
+                  )}
+                >
+                  {/* The canvas stays mounted under the ✕, so its history isn't lost when the finger comes back */}
+                  <span className={g.ui.cn("transition-opacity duration-150", cancel && "opacity-0")}>
+                    <Wave muted={false} />
+                  </span>
+                  {cancel && <I.X className="absolute inset-0 m-auto size-4 text-white" />}
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 whitespace-nowrap text-sm text-white/80">
+                <I.LoaderCircle className="size-3.5 animate-spin" />
+                {fixing
+                  ? !s.sending
+                    ? T("最后一句纠错中…", "Fixing the last sentence…")
+                    : T("最后一句纠错后发送…", "Fixing the last sentence, then sending…")
+                  : !s.sending
+                    ? T("识别中…", "Recognizing…")
+                    : T("识别完就发送…", "Recognizing, then sending…")}
+              </div>
+            )}
           </div>
         );
       }
+      return null;
+    }
+
+    // The bar at the top while replies are read aloud (or waiting to be)
+    function playingBar(s: ReturnType<typeof useSt>) {
       if (!s.playing && !(s.auto && (s.queue.length || s.needTap))) return null;
       const label = s.needTap
           ? T("点一下屏幕就能念", "Tap anywhere to hear them")
