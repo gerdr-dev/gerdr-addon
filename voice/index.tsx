@@ -1799,7 +1799,7 @@ export default defineAddon({
     // The bubble's waveform: the mic's loudness over the last couple of seconds, newest on the right, so you can see
     // it hears you (and how loud) before any words show up. Drawn on a canvas from requestAnimationFrame, outside
     // React: the bubble itself only re-renders twice a second for the timer
-    const BAR = 3, GAP = 3, STEP_MS = 50; // a new bar every 50 ms: scrolls at the same speed at any frame rate
+    const BAR = 2, GAP = 3, STEP_MS = 50; // a new bar every 50 ms: scrolls at the same speed at any frame rate
     function Wave({ muted }: { muted: boolean }) {
       const cv = g.React.useRef<HTMLCanvasElement | null>(null);
       useEffect(() => {
