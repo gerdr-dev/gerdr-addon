@@ -1,9 +1,27 @@
 {
-  "name": "额度条",
-  "version": "1.2.1",
-  "description": "侧栏底部常驻 Claude Code / Codex 的额度：5 小时和本周用了多少，点开看全部额度和重置时间。",
+  "name": "额度",
+  "version": "2.0.0",
+  "description": "最左边一列一个按钮，每个账号一个圈：Claude Code / Codex 的额度用了多少。悬停看 5 小时和本周，点开看全部额度和重置时间。",
   "icon": "icon.svg",
   "screenshots": [
     "screenshot.png"
+  ],
+  "settings": [
+    {
+      "key": "view",
+      "title": "详情怎么显示",
+      "type": "select",
+      "default": "drawer",
+      "options": [
+        {
+          "value": "drawer",
+          "label": "右侧抽屉"
+        },
+        {
+          "value": "dialog",
+          "label": "居中弹窗"
+        }
+      ]
+    }
   ]
 }
