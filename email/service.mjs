@@ -1311,7 +1311,9 @@ async function handleMail(acct, server, uid, raw, truncated) {
         inReplyTo: inReplyTo || undefined,
         from: from.addr,
         fromName: from.name || undefined,
-        userName: who,
+        // Name and address, like Slack's "乔巴 (Li Maoqun)": panels show userName as who the mail is from and
+        // who a reply goes to, and a name alone doesn't tell the person which address that is.
+        userName: from.name ? `${from.name} (${from.addr})` : from.addr,
         to: to.map((a) => a.addr),
         cc: cc.length ? cc.map((a) => a.addr) : undefined,
         subject,
