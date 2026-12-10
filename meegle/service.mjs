@@ -195,6 +195,10 @@ async function comments(project, wid) {
 
 // Mentions come as `@名字<!-- mention:{…} -->`: keep the name
 const readable = (s) => String(s ?? "").replace(/<!--\s*mention:[\s\S]*?-->/g, "").trim();
+// What a comment says. Meegle's open API returns some comments with an empty content although the page shows text
+// (replies synced from Slack by plugin-sre-oncall-tool on projectlb/24168763, 2026-12-10): say so instead of passing
+// on a blank, which reads as "said nothing" to whoever gets the event, and send them to the page.
+const said = (c) => readable(c.content) || T("（Meegle 接口没给出这条评论的内容，请打开链接查看）", "(Meegle's API gave no text for this comment; open the link to read it)");
 // Meegle writes comment times in UTC without saying so ("2026-11-20 10:37:46", same instant as the item's create_time Z)
 const atMs = (s) => {
   const t = Date.parse(String(s).replace(" ", "T") + "Z");
@@ -407,7 +411,7 @@ async function emitTodo(wid, project, entries) {
         nodes,
         userName: w.from?.name,
         files: desc.files,
-        context: cs.slice(-CONTEXT).map((c) => ({ who: names.get(String(c.creator)) || String(c.creator), me: String(c.creator) === me.key || undefined, text: readable(c.content).slice(0, 600), at: atMs(c.created_at) })),
+        context: cs.slice(-CONTEXT).map((c) => ({ who: names.get(String(c.creator)) || String(c.creator), me: String(c.creator) === me.key || undefined, text: said(c).slice(0, 600), at: atMs(c.created_at) })),
       },
       reply: { kind: "meegle.comment", data: { project, workItemId: wid } },
     },
@@ -421,7 +425,7 @@ async function emitComment(wid, project, c, all) {
   const prior = all.slice(Math.max(0, i - CONTEXT), i);
   await nameOf([String(c.creator), ...prior.map((x) => String(x.creator))]);
   const who = names.get(String(c.creator)) || String(c.creator);
-  const { text: body, files } = await withFiles(readable(c.content), project, wid, String(c.comment_id));
+  const { text: body, files } = await withFiles(said(c), project, wid, String(c.comment_id));
   out({
     type: "event",
     event: {
@@ -441,7 +445,7 @@ async function emitComment(wid, project, c, all) {
         status: w.status,
         userName: who,
         files,
-        context: prior.map((x) => ({ who: names.get(String(x.creator)) || String(x.creator), me: String(x.creator) === me.key || undefined, text: readable(x.content).slice(0, 600), at: atMs(x.created_at) })),
+        context: prior.map((x) => ({ who: names.get(String(x.creator)) || String(x.creator), me: String(x.creator) === me.key || undefined, text: said(x).slice(0, 600), at: atMs(x.created_at) })),
       },
       reply: { kind: "meegle.comment", data: { project, workItemId: wid } },
     },
