@@ -37,6 +37,9 @@ const iconHeight = (n: number) => (n <= 1 ? 20 : n * (RING + GAP) + 12);
 
 export default defineAddon({
   setup(g) {
+    // The interface's language (fixed while the page lives: Gerdr reloads on a change)
+    const zh = g.locale() === "zh";
+    const T = (a: string, b: string) => (zh ? a : b);
     const { React, ui, icons } = g;
     const { useState, useEffect } = React;
 
@@ -100,6 +103,7 @@ export default defineAddon({
     }
     function ago(ms: number) {
       const m = Math.floor(ms / 60_000);
+      if (!zh) return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} d ago`;
       return m < 1 ? "刚刚" : m < 60 ? `${m} 分钟前` : m < 48 * 60 ? `${Math.floor(m / 60)} 小时前` : `${Math.floor(m / 1440)} 天前`;
     }
     // Adapter errors come as a JSON-RPC error object; the readable part is data.error
@@ -243,7 +247,7 @@ export default defineAddon({
           <Cell
             value={l.percent}
             secs={l.resetsAt ? (l.resetsAt - now) / 1000 : undefined}
-            title={`${l.label} 用了 ${pct(l.percent)}${l.resetsAt ? ` · ${hm(new Date(l.resetsAt))} 重置` : ""}`}
+            title={T(`${l.label} 用了 ${pct(l.percent)}${l.resetsAt ? ` · ${hm(new Date(l.resetsAt))} 重置` : ""}`, `${l.label}: ${pct(l.percent)} used${l.resetsAt ? ` · resets ${hm(new Date(l.resetsAt))}` : ""}`)}
           />
         );
       return (
@@ -252,24 +256,24 @@ export default defineAddon({
           <div className={ui.cn(grid, "px-2 text-[10px] text-muted-foreground/70")}>
             <button
               type="button"
-              title="刷新"
+              title={T("刷新", "Refresh")}
               disabled={loading}
               onClick={() => load(true)}
               className="-ml-1 w-fit rounded-sm p-1 hover:bg-accent hover:text-foreground disabled:opacity-60"
             >
               <icons.RefreshCw className={ui.cn("size-3", loading && "animate-spin")} />
             </button>
-            <span>5 小时</span>
-            <span>本周</span>
+            <span>{T("5 小时", "5 hours")}</span>
+            <span>{T("本周", "Week")}</span>
           </div>
           {/* The whole table is one button, so the hover shows what a click opens */}
           <button
             type="button"
             className="block w-full rounded-md px-2 py-1 text-left text-[12px] hover:bg-accent/60"
-            title="看全部额度和重置时间"
+            title={T("看全部额度和重置时间", "See all quotas and reset times")}
             onClick={() => openDetails()}
           >
-            {!list.length && <Row name="额度" note={usage ? "没有套餐额度" : "加载中…"} />}
+            {!list.length && <Row name={T("额度", "Quota")} note={usage ? T("没有套餐额度", "No plan quota") : T("加载中…", "Loading…")} />}
             {list.map((u) => {
               const limits = u.data?.limits ?? [];
               const main = pickLimits(limits);
@@ -279,7 +283,7 @@ export default defineAddon({
                     name={agentName(u)}
                     a={cell(main.find(isShort))}
                     b={cell(main.find((l) => !isShort(l)))}
-                    note={limits.length === 0 ? "拿不到" : undefined}
+                    note={limits.length === 0 ? T("拿不到", "Unavailable") : undefined}
                     nameTone={u.error ? "text-warn" : undefined}
                   />
                   {modelLimits(limits).map((l) => (
@@ -329,18 +333,22 @@ export default defineAddon({
             {u.data?.plan && <span className="shrink-0 rounded-sm bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{u.data.plan}</span>}
             {u.error && (
               <span className="ml-auto truncate text-[11px] text-warn" title={readable(u.error)}>
-                {u.data ? "没刷新上" : "拿不到"}
+                {u.data ? T("没刷新上", "Refresh failed") : T("拿不到", "Unavailable")}
               </span>
             )}
           </div>
           {u.error && !u.data && <div className="mt-1 text-[11px] break-all text-muted-foreground">{readable(u.error)}</div>}
           {!u.error && !u.data?.limits.length && (
-            <div className="mt-1 text-[11px] text-muted-foreground">这次没返回额度（用 API key / 中转登录时一直这样），点下面的刷新再问一次</div>
+            <div className="mt-1 text-[11px] text-muted-foreground">{T("这次没返回额度（用 API key / 中转登录时一直这样），点下面的刷新再问一次", "No quota came back this time (always so when signed in with an API key or a proxy): refresh below to ask again")}</div>
           )}
           <div className="mt-2.5 space-y-2.5">
             {(u.data?.limits ?? []).map((l) => {
               const ms = l.resetsAt ?? 0;
-              const reset = ms ? (ms <= now ? `${hm(new Date(ms))} 重置` : `${left((ms - now) / 1000)} 后重置 · ${hm(new Date(ms))}`) : undefined;
+              const reset = ms
+                ? ms <= now
+                  ? T(`${hm(new Date(ms))} 重置`, `Reset at ${hm(new Date(ms))}`)
+                  : T(`${left((ms - now) / 1000)} 后重置 · ${hm(new Date(ms))}`, `Resets in ${left((ms - now) / 1000)} · ${hm(new Date(ms))}`)
+                : undefined;
               return (
                 <React.Fragment key={l.kind + l.label}>
                   <Window label={l.label} value={l.percent} reset={reset} />
@@ -348,7 +356,7 @@ export default defineAddon({
               );
             })}
           </div>
-          {u.at && <div className="mt-2 text-[10px] text-muted-foreground">{ago(Date.now() - u.at)}更新 · 每 3 分钟自动刷新</div>}
+          {u.at && <div className="mt-2 text-[10px] text-muted-foreground">{T(`${ago(Date.now() - u.at)}更新 · 每 3 分钟自动刷新`, `Updated ${ago(Date.now() - u.at)} · refreshes every 3 min`)}</div>}
         </div>
       );
     }
@@ -377,8 +385,11 @@ export default defineAddon({
         <P.Root open={detailsOpen} onOpenChange={setDetailsOpen}>
           <P.Content className={ui.cn("gap-0 p-0 text-[13px]", drawer ? "w-full sm:max-w-md" : "flex max-h-[85vh] flex-col sm:max-w-lg")}>
             <P.Header className="gap-2 border-b px-5 py-4 text-left">
-              <P.Title className="text-[15px] leading-none font-semibold">额度</P.Title>
-              <P.Description className="text-[12px]">Claude Code / Codex 的套餐额度和重置时间{loading && " · 刷新中…"}</P.Description>
+              <P.Title className="text-[15px] leading-none font-semibold">{T("额度", "Quota")}</P.Title>
+              <P.Description className="text-[12px]">
+                {T("Claude Code / Codex 的套餐额度和重置时间", "Claude Code / Codex plan quotas and reset times")}
+                {loading && T(" · 刷新中…", " · refreshing…")}
+              </P.Description>
             </P.Header>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
               {list.length ? (
@@ -388,12 +399,12 @@ export default defineAddon({
                   </React.Fragment>
                 ))
               ) : (
-                <div className="text-[12px] text-muted-foreground">{usage ? "没有额度数据：用 API key、Bedrock 这类登录没有套餐额度" : "加载中…"}</div>
+                <div className="text-[12px] text-muted-foreground">{usage ? T("没有额度数据：用 API key、Bedrock 这类登录没有套餐额度", "No quota data: sign-ins like an API key or Bedrock have no plan quota") : T("加载中…", "Loading…")}</div>
               )}
             </div>
             <P.Footer className="mt-0 flex-row justify-end border-t px-5 py-3">
               <ui.Button variant="outline" size="sm" disabled={loading} onClick={() => load(true)}>
-                <icons.RefreshCw className={ui.cn("size-3.5", loading && "animate-spin")} /> 刷新
+                <icons.RefreshCw className={ui.cn("size-3.5", loading && "animate-spin")} /> {T("刷新", "Refresh")}
               </ui.Button>
             </P.Footer>
           </P.Content>
@@ -410,7 +421,7 @@ export default defineAddon({
       offPanel?.();
       offPanel = g.slot("panel", Panel, {
         id: "quota",
-        title: "额度",
+        title: T("额度", "Quota"),
         icon: Rings,
         iconHeight: iconHeight(count),
         tallIcon: count > 1,
@@ -428,7 +439,7 @@ export default defineAddon({
     register();
     load();
 
-    const offs = [g.slot("overlay", Details), g.command({ id: "usage-meter.details", title: "查看额度", run: () => openDetails() })];
+    const offs = [g.slot("overlay", Details), g.command({ id: "usage-meter.details", title: T("查看额度", "Show quotas"), run: () => openDetails() })];
     return () => {
       offPanel?.();
       offs.forEach((f) => f());

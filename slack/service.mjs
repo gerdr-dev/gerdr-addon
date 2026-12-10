@@ -18,17 +18,28 @@ const log = (...a) => console.error(new Date().toISOString(), ...a);
 // Node 22 is the first with a global WebSocket (and fetch long before). An older one must say so in Settings →
 // Add-ons rather than crash: a crash only shows as "exited" and Gerdr restarting it over and over. So it stays up,
 // says what's wrong, connects to nothing, and leaves when Gerdr closes stdin.
+// The computer's language, from Gerdr's hello (the first line on stdin): what Settings → Add-ons shows of this
+// service's status. Event texts (they go to agents) stay as they are.
+let zh = /^zh/i.test(process.env.GERDR_LANG || process.env.LANG || "zh");
+const T = (z, e) => (zh ? z : e);
+
 const NEED_NODE = 22;
 const nodeMajor = Number(process.versions.node.split(".")[0]);
-const tooOld =
+const tooOld = () =>
   nodeMajor < NEED_NODE
-    ? `需要 Node ${NEED_NODE} 以上，现在用的是 v${process.versions.node}（${process.execPath}）：升级后在设置里关掉再打开这个插件`
+    ? T(
+        `需要 Node ${NEED_NODE} 以上，现在用的是 v${process.versions.node}（${process.execPath}）：升级后在设置里关掉再打开这个插件`,
+        `Needs Node ${NEED_NODE}+, running v${process.versions.node} (${process.execPath}): upgrade and toggle this add-on off and on`,
+      )
     : typeof WebSocket !== "function" || typeof fetch !== "function"
-      ? `这个 Node（v${process.versions.node}，${process.execPath}）没有内置的 WebSocket / fetch，可能是用参数关掉了：换一个标准的 Node ${NEED_NODE}+`
+      ? T(
+          `这个 Node（v${process.versions.node}，${process.execPath}）没有内置的 WebSocket / fetch，可能是用参数关掉了：换一个标准的 Node ${NEED_NODE}+`,
+          `This Node (v${process.versions.node}, ${process.execPath}) has no global WebSocket / fetch (turned off by a flag?): use a standard Node ${NEED_NODE}+`,
+        )
       : "";
-if (tooOld) {
-  status(tooOld);
-  log(tooOld);
+if (tooOld()) {
+  status(tooOld());
+  log(tooOld());
 }
 
 let settings = {};
@@ -95,12 +106,12 @@ function tokensOK() {
 async function connect() {
   clearTimeout(reconnectTimer);
   if (stopping) return;
-  if (tooOld) {
-    status(tooOld);
+  if (tooOld()) {
+    status(tooOld());
     return;
   }
   if (!tokensOK()) {
-    status("在设置里填 Bot Token（xoxb-）和 App Token（xapp-）后连接");
+    status(T("在设置里填 Bot Token（xoxb-）和 App Token（xapp-）后连接", "Fill Bot Token (xoxb-) and App Token (xapp-) in settings to connect"));
     return;
   }
   try {
@@ -111,18 +122,18 @@ async function connect() {
     ws = sock;
     sock.onopen = () => {
       backoff = 1000;
-      status(`已连上 ${me.team}`);
+      status(T(`已连上 ${me.team}`, `Connected to ${me.team}`));
       log("connected", me.team, me.user);
     };
     sock.onmessage = (m) => onFrame(sock, m.data);
     sock.onclose = () => {
       if (ws === sock) ws = null;
-      if (!stopping) later("连接断了，重连中…");
+      if (!stopping) later(T("连接断了，重连中…", "Disconnected, reconnecting…"));
     };
     sock.onerror = (e) => log("socket error", e?.message ?? e);
   } catch (e) {
     log("connect failed", e.message);
-    later(`连不上：${e.message}`);
+    later(T(`连不上：${e.message}`, `Couldn't connect: ${e.message}`));
   }
 }
 
@@ -265,7 +276,7 @@ async function onGerdrEvent(e) {
     if (d.threadTs && !String(d.channel).startsWith("D")) joinThread(d.channel, d.threadTs);
   } catch (err) {
     log("post failed", err.message);
-    status(`发不出去：${err.message}`);
+    status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
   }
 }
 
@@ -274,7 +285,7 @@ async function onGerdrEvent(e) {
 // A Gerdr from before add-on services got their settings never sends them: say so instead of waiting silently
 let gotSettings = false;
 setTimeout(() => {
-  if (!gotSettings && !stopping) status(tooOld || "Gerdr 没把设置发过来：这个插件要新版 Gerdr（插件 service 能收到设置的版本），升级 Gerdr 后再开");
+  if (!gotSettings && !stopping) status(tooOld() || T("Gerdr 没把设置发过来：这个插件要新版 Gerdr（插件 service 能收到设置的版本），升级 Gerdr 后再开", "Gerdr didn't send the settings: this add-on needs a newer Gerdr (one that passes settings to services); upgrade Gerdr, then turn it on"));
 }, 5000).unref();
 
 const rl = createInterface({ input: process.stdin });
@@ -285,7 +296,10 @@ rl.on("line", (line) => {
   } catch {
     return;
   }
-  if (m.type === "settings") {
+  if (m.type === "hello") {
+    if (m.lang) zh = m.lang === "zh";
+    if (tooOld()) status(tooOld()); // said again in the right language
+  } else if (m.type === "settings") {
     const prev = settings;
     const first = !gotSettings;
     gotSettings = true;

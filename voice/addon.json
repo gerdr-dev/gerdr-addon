@@ -1,6 +1,6 @@
 {
   "name": "语音",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "description": "按住 🎤（电脑上按住右 Option / 右 Alt）说话（豆包，或硅基流动 / OpenAI 兼容接口识别，边说边进输入框），文字进输入框；点喇叭听回复（豆包、小米 MiMo、Azure、硅基流动 / OpenAI 兼容任选），长按输入框旁的 🔊 打开自动朗读：agent 做完就念，几个并行时排队、不重复。输入和朗读各有开关。",
   "icon": "icon.svg",
   "screenshots": [],
@@ -578,7 +578,16 @@
           "description": "How much faster than normal; 0 is normal, negative is slower."
         },
         "mimoVoice": {
-          "title": "Voice"
+          "title": "Voice",
+          "options": {
+            "茉莉": "Moli (female, poised)",
+            "冰糖": "Bingtang",
+            "苏打": "Suda",
+            "白桦": "Baihua",
+            "mimo_default": "Default (mimo_default)",
+            "default_zh": "Chinese (default_zh)",
+            "default_en": "English (default_en)"
+          }
         },
         "preview": {
           "title": "Preview",
@@ -630,7 +639,21 @@
         },
         "doubaoVoice": {
           "title": "Voice",
-          "description": "A Doubao TTS 2.0 voice; try it with Preview."
+          "description": "A Doubao TTS 2.0 voice; try it with Preview.",
+          "options": {
+            "zh_female_xiaohe_uranus_bigtts": "Xiaohe (female, all-round)",
+            "zh_female_vv_uranus_bigtts": "Vivi (female)",
+            "zh_female_qingxinnvsheng_uranus_bigtts": "Fresh (female)",
+            "zh_female_wenrouxiaoya_uranus_bigtts": "Gentle Xiaoya (female)",
+            "zh_female_shuangkuaisisi_uranus_bigtts": "Brisk Sisi (female)",
+            "zh_female_cancan_uranus_bigtts": "Cancan (female)",
+            "zh_male_m191_uranus_bigtts": "Male m191",
+            "zh_male_taocheng_uranus_bigtts": "Male taocheng",
+            "zh_male_ruyayichen_uranus_bigtts": "Refined Yichen (male)",
+            "zh_male_yangguangqingnian_uranus_bigtts": "Sunny young man (male)",
+            "zh_male_jieshuoxiaoming_uranus_bigtts": "Narrator Xiaoming (male)",
+            "zh_male_dayi_uranus_bigtts": "Dayi (male)"
+          }
         },
         "doubaoRate": {
           "title": "Speed",

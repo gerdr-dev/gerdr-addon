@@ -1,6 +1,6 @@
 {
   "name": "主题色",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "把 Gerdr 的强调色（用户气泡、按钮、链接）换成你挑的颜色。",
   "icon": "icon.svg",
   "screenshots": [
@@ -33,5 +33,25 @@
       ],
       "description": "选「自动调整」时，系统会根据深色背景自动提亮这个颜色，保证链接和气泡看得清。"
     }
-  ]
+  ],
+  "i18n": {
+    "en": {
+      "name": "Theme color",
+      "description": "Changes Gerdr's accent color (your message bubbles, buttons, links) to one you pick.",
+      "settings": {
+        "color": {
+          "title": "Accent color",
+          "description": "Used as is in the light theme."
+        },
+        "dark": {
+          "title": "In the dark theme",
+          "description": "\"Adjust automatically\" brightens the color against the dark background so links and bubbles stay readable.",
+          "options": {
+            "lift": "Adjust automatically (recommended)",
+            "same": "Use the same color"
+          }
+        }
+      }
+    }
+  }
 }

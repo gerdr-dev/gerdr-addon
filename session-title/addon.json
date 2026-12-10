@@ -1,6 +1,12 @@
 {
   "name": "会话标题：每 5 句重起",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "示例：自己定会话标题怎么起 —— 每 5 句话重新概括一次，标题前带上 agent。",
-  "icon": "icon.svg"
+  "icon": "icon.svg",
+  "i18n": {
+    "en": {
+      "name": "Session titles: renamed every 5 messages",
+      "description": "An example of deciding how conversations get their titles: re-summarized every 5 messages, with the agent in front."
+    }
+  }
 }

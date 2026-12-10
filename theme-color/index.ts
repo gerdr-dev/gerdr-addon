@@ -4,7 +4,7 @@
 
 export default defineAddon({
   setup(g) {
-    if (typeof g.theme !== "function") throw new Error("需要 Gerdr 0.2.14 或更新的版本");
+    if (typeof g.theme !== "function") throw new Error(g.locale() === "zh" ? "需要 Gerdr 0.2.14 或更新的版本" : "Needs Gerdr 0.2.14 or newer");
     return g.theme(() => {
       const c = g.settings.get<string>("color");
       if (!/^#[0-9a-f]{6}$/i.test(c ?? "")) return;

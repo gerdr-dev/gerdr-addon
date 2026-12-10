@@ -9,7 +9,11 @@
 // - a turn belongs to the local day it ended on.
 
 const DAYS = 7;
-const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+const WEEK_ZH = ["日", "一", "二", "三", "四", "五", "六"];
+const WEEK_EN = ["S", "M", "T", "W", "T", "F", "S"];
+// The interface's language, set in setup (fixed while the page lives: Gerdr reloads on a change)
+let zh = true;
+const T = (a: string, b: string) => (zh ? a : b);
 
 type Day = { date: string; done: number; cost: number; unpriced: string[] };
 type Price = { re: RegExp; input: number; output: number; cacheRead: number; cacheWrite: number };
@@ -84,6 +88,7 @@ function bucket(turns: TurnRecord[], prices: Price[]): Day[] {
 
 export default defineAddon({
   setup(g) {
+    zh = g.locale() === "zh";
     const { React, ui, icons } = g;
     const { useState, useEffect } = React;
 
@@ -151,7 +156,7 @@ export default defineAddon({
                     style={{ height: max > 0 && v > 0 ? Math.max(3, Math.round((v / max) * 36)) : 0 }}
                   />
                 </div>
-                <span className={ui.cn("text-[9px]", today ? "text-foreground" : "text-muted-foreground")}>{WEEK[new Date(d.date + "T00:00").getDay()]}</span>
+                <span className={ui.cn("text-[9px]", today ? "text-foreground" : "text-muted-foreground")}>{(zh ? WEEK_ZH : WEEK_EN)[new Date(d.date + "T00:00").getDay()]}</span>
               </div>
             );
           })}
@@ -170,21 +175,21 @@ export default defineAddon({
           <button
             type="button"
             className="w-full rounded-md px-2 py-1 text-left hover:bg-accent/60"
-            title={open ? "收起" : "看最近 7 天"}
+            title={open ? T("收起", "Show less") : T("看最近 7 天", "Last 7 days")}
             onClick={() => setOpen((v) => !v)}
           >
             <div className="flex items-center gap-2 text-[11px]">
-              <span className="w-11 shrink-0 text-muted-foreground">今日</span>
-              <span className="flex items-center gap-1" title="今天你交代、正常结束的轮次（agent 自己开的、取消的、出错的不算）">
+              <span className="w-11 shrink-0 text-muted-foreground">{T("今日", "Today")}</span>
+              <span className="flex items-center gap-1" title={T("今天你交代、正常结束的轮次（agent 自己开的、取消的、出错的不算）", "Turns you asked for today that ended normally (not ones the agent started, cancelled or errored)")}>
                 <icons.CircleCheck className="size-3 text-ok" />
                 <span className="tabular-nums">{t.done}</span>
-                <span className="text-muted-foreground">个任务</span>
+                <span className="text-muted-foreground">{T("个任务", "tasks")}</span>
               </span>
               <span
                 className="ml-auto flex items-center gap-1"
                 title={
-                  "Claude Code 报的花费，加上 Gerdr Agent 的 token 按设置里的价格表换算（估算，不是实际账单）" +
-                  (t.unpriced.length ? `\n价格表里没有、没算进去的模型：${t.unpriced.join("、")}` : "")
+                  T("Claude Code 报的花费，加上 Gerdr Agent 的 token 按设置里的价格表换算（估算，不是实际账单）", "What Claude Code reported, plus Gerdr Agent's tokens priced from the table in settings (an estimate, not the bill)") +
+                  (t.unpriced.length ? T(`\n价格表里没有、没算进去的模型：${t.unpriced.join("、")}`, `\nModels missing from the price table, not counted: ${t.unpriced.join(", ")}`) : "")
                 }
               >
                 <icons.Coins className="size-3 text-warn" />
@@ -196,15 +201,15 @@ export default defineAddon({
               <div className="mt-2 space-y-2 pb-1">
                 <div>
                   <div className="mb-1 flex text-[10px] text-muted-foreground">
-                    <span className="flex-1">任务</span>
-                    <span className="tabular-nums">7 天 {days.reduce((a, d) => a + d.done, 0)}</span>
+                    <span className="flex-1">{T("任务", "Tasks")}</span>
+                    <span className="tabular-nums">{T("7 天", "7 days")} {days.reduce((a, d) => a + d.done, 0)}</span>
                   </div>
-                  <Bars days={days} value={(d) => d.done} fmt={(n) => `${n} 个`} />
+                  <Bars days={days} value={(d) => d.done} fmt={(n) => T(`${n} 个`, `${n}`)} />
                 </div>
                 <div>
                   <div className="mb-1 flex text-[10px] text-muted-foreground">
-                    <span className="flex-1">花费</span>
-                    <span className="tabular-nums">7 天 {usd(days.reduce((a, d) => a + d.cost, 0))}</span>
+                    <span className="flex-1">{T("花费", "Cost")}</span>
+                    <span className="tabular-nums">{T("7 天", "7 days")} {usd(days.reduce((a, d) => a + d.cost, 0))}</span>
                   </div>
                   <Bars days={days} value={(d) => d.cost} fmt={usd} />
                 </div>

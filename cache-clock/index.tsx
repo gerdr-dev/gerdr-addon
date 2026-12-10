@@ -21,10 +21,16 @@ export default defineAddon({
       // pill beside the time (text, not a tooltip: a phone has no hover)
       if (left >= warn) return;
       const expired = left <= 0;
-      const text = expired ? "缓存已过期" : left < 60_000 ? "缓存不到 1 分钟就过期" : `缓存 ${Math.round(left / 60_000)} 分钟后过期`;
+      const zh = g.locale() === "zh";
+      const mins = Math.round(left / 60_000);
+      const text = expired
+        ? zh ? "缓存已过期" : "Cache expired"
+        : left < 60_000
+          ? zh ? "缓存不到 1 分钟就过期" : "Cache expires in under a minute"
+          : zh ? `缓存 ${mins} 分钟后过期` : `Cache expires in ${mins} min`;
       return {
         className: expired ? "text-bad" : "text-warn",
-        title: expired ? "下一句会全价重读整段对话" : undefined,
+        title: expired ? (zh ? "下一句会全价重读整段对话" : "The next message re-reads the whole conversation at full price") : undefined,
         after: <span className={g.ui.cn("ml-1 rounded-sm px-1.5 text-[11px] leading-[18px]", expired ? "bg-bad/10 text-bad" : "bg-warn/10 text-warn")}>{text}</span>,
       };
     });

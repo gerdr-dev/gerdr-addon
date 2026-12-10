@@ -3,12 +3,16 @@
 // to what you are typing. Also a right-click item that quotes the selected text into that pane's composer.
 // The list is kept per browser / App (g.storage); edit it from the command palette.
 
-const DEFAULTS = ["继续", "先提交一下", "跑一下测试，有失败就修", "解释一下你刚才改了什么、为什么"];
+// The starting list, in the interface's language (the person's own list, once edited, stays as they wrote it)
+const DEFAULTS_ZH = ["继续", "先提交一下", "跑一下测试，有失败就修", "解释一下你刚才改了什么、为什么"];
+const DEFAULTS_EN = ["Go on", "Commit what you have", "Run the tests and fix any failures", "Explain what you just changed and why"];
 
 export default defineAddon({
   setup(g) {
     const { React, ui, icons } = g;
     const { useState } = React;
+    const zh = g.locale() === "zh";
+    const DEFAULTS = zh ? DEFAULTS_ZH : DEFAULTS_EN;
     const phrases = () => g.storage.get<string[]>("phrases") ?? DEFAULTS;
 
     // The composer this click came from: run(ctx) fires on the button's click, before a phrase is picked.
@@ -46,7 +50,7 @@ export default defineAddon({
     const offs = [
       g.composerAction({
         id: "quick-phrases.open",
-        title: "常用短语",
+        title: zh ? "常用短语" : "Quick phrases",
         icon: <Picker />,
         run(ctx) {
           target = ctx;
@@ -54,7 +58,7 @@ export default defineAddon({
       }),
       g.contextMenu({
         id: "quick-phrases.quote",
-        title: "引用到输入框",
+        title: zh ? "引用到输入框" : "Quote in the input box",
         when: (ctx) => !!ctx.selection.trim() && !!ctx.sessionId,
         run(ctx) {
           const quoted = ctx.selection.trim().replace(/^/gm, "> ");
@@ -63,13 +67,13 @@ export default defineAddon({
       }),
       g.command({
         id: "quick-phrases.edit",
-        title: "编辑常用短语",
+        title: zh ? "编辑常用短语" : "Edit quick phrases",
         run() {
-          const text = prompt("常用短语，一行一条：", phrases().join("\n"));
+          const text = prompt(zh ? "常用短语，一行一条：" : "Quick phrases, one per line:", phrases().join("\n"));
           if (text == null) return;
           const list = text.split("\n").map((s) => s.trim()).filter(Boolean);
           g.storage.set("phrases", list.length ? list : DEFAULTS);
-          g.notify(`常用短语：${list.length || DEFAULTS.length} 条`);
+          g.notify(zh ? `常用短语：${list.length || DEFAULTS.length} 条` : `Quick phrases: ${list.length || DEFAULTS.length}`);
         },
       }),
     ];

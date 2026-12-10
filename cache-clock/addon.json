@@ -1,6 +1,6 @@
 {
   "name": "缓存时钟",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "缓存还在时什么都不显示；快过期时最新一轮的时间旁边出现黄色的「缓存 N 分钟后过期」，过期了变红色「缓存已过期」。",
   "icon": "icon.svg",
   "screenshots": [
@@ -29,5 +29,23 @@
       "unit": "分钟",
       "description": "离过期还剩这么久时出现黄色提示。"
     }
-  ]
+  ],
+  "i18n": {
+    "en": {
+      "name": "Cache clock",
+      "description": "Shows nothing while the prompt cache is warm; when it's about to expire, a yellow \"Cache expires in N min\" appears beside the latest turn's time, turning red \"Cache expired\" once it has.",
+      "settings": {
+        "ttlMinutes": {
+          "title": "Cache lifetime",
+          "unit": "min",
+          "description": "60 for Claude Code on a subscription; 5 with an API key or once you're on extra usage."
+        },
+        "warnMinutes": {
+          "title": "Warn this early",
+          "unit": "min",
+          "description": "The yellow notice appears when this much time is left."
+        }
+      }
+    }
+  }
 }

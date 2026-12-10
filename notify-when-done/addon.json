@@ -1,6 +1,12 @@
 {
   "name": "跑完了通知我",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "看不见的会话跑完了、或者在等你批准时，弹一条系统通知。",
-  "icon": "icon.svg"
+  "icon": "icon.svg",
+  "i18n": {
+    "en": {
+      "name": "Notify me when done",
+      "description": "A system notification when a conversation you can't see finishes or waits for your approval."
+    }
+  }
 }

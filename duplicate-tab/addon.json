@@ -1,9 +1,15 @@
 {
   "name": "复制 tab",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "prefix+a / prefix+i 把当前 tab 复制到后面 / 前面：同一个目录、同一种 agent，开一个新会话。",
   "icon": "icon.svg",
   "screenshots": [
     "screenshot.png"
-  ]
+  ],
+  "i18n": {
+    "en": {
+      "name": "Duplicate tab",
+      "description": "prefix+a / prefix+i duplicates the current tab after / before it: a new conversation in the same folder with the same agent."
+    }
+  }
 }
