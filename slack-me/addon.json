@@ -1,6 +1,6 @@
 {
   "name": "Slack 私聊（我的账号）",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "收别人发给你本人的 Slack 私聊，变成 Gerdr 事件；回复以你本人的身份发出。不用建 app，用你在 Slack 桌面版的登录（要装 slackctl）。",
   "icon": "icon.svg",
   "service": {
@@ -116,6 +116,28 @@
   ],
   "i18n": {
     "en": {
+      "emits": {
+        "direct": {
+          "title": "Slack: someone DMs me",
+          "description": "Direct messages to you (group DMs included; can be turned off in settings)"
+        },
+        "mention": {
+          "title": "Slack: @-mentioned in a channel",
+          "description": "Someone @-mentions you in a channel (turn on in settings); a message where you @ yourself comes as this wherever it is (DMs too), with data.toSelf true"
+        },
+        "thread": {
+          "title": "Slack: replies in my threads",
+          "description": "Replies without an @ in channel threads where you spoke or were mentioned (setting \"Threads I took part in\")"
+        },
+        "channel": {
+          "title": "Slack: talking with me in a channel",
+          "description": "In small channels (up to \"Small channels: take all\") anyone counts; in big ones, what others say for a while after you spoke at the top level (setting \"Keep taking after I speak\"), no @ needed"
+        },
+        "reaction": {
+          "title": "Slack: reaction to my message",
+          "description": "Someone reacted to your message in DMs, group DMs, small channels and threads you're in; same key as that conversation's messages, so its task hears it"
+        }
+      },
       "name": "Slack DMs (my account)",
       "description": "Direct messages people send you on Slack become Gerdr events; replies are sent as you. No Slack app: it uses your Slack desktop sign-in (needs slackctl).",
       "settings": {

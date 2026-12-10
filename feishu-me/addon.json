@@ -1,6 +1,6 @@
 {
   "name": "飞书私聊（我的账号）",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "收别人发给你本人的飞书 / Lark 私聊（可选群里 @ 你和参与过的话题），变成 Gerdr 事件；回复以你本人的身份发出。用官方 lark-cli 的个人登录（--as user）轮询。",
   "icon": "icon.png",
   "service": {
@@ -155,6 +155,28 @@
         "larkCli": {
           "title": "lark-cli path",
           "description": "Empty = look on PATH, /opt/homebrew/bin, /usr/local/bin and in version-fox / nvm node installs."
+        }
+      },
+      "emits": {
+        "direct": {
+          "title": "Feishu: someone DMs me",
+          "description": "Someone messages you yourself on Feishu / Lark"
+        },
+        "mention": {
+          "title": "Feishu: @-mentioned in a group",
+          "description": "Someone @-mentions you in a group (turn on \"Group @-mentions too\" in settings)"
+        },
+        "thread": {
+          "title": "Feishu: replies in my threads",
+          "description": "Replies without an @ in group threads where you were mentioned or replied"
+        },
+        "bot.message": {
+          "title": "Feishu: bot messages in chosen groups",
+          "description": "New bot messages in the Feishu / Lark groups chosen in the add-on settings"
+        },
+        "login": {
+          "title": "Feishu CLI sign-in expired",
+          "description": "lark-cli's personal sign-in expired or lacks IM scopes: run lark-cli auth login --domain im in a terminal"
         }
       }
     }

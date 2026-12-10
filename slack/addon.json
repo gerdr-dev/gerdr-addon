@@ -1,6 +1,6 @@
 {
   "name": "Slack",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "收发给你的 Slack bot 的私信和 @ 它的消息，变成 Gerdr 事件；回复以 bot 的身份发出。要在 Slack 后台建一个 app。适合当给 agent 下命令的入口。",
   "icon": "icon.svg",
   "service": {
@@ -97,6 +97,20 @@
           "title": "Attachment size limit",
           "unit": "MB",
           "description": "Images and files in a message are downloaded (needs files:read) and their paths put in the event. 0 = don't."
+        }
+      },
+      "emits": {
+        "dm": {
+          "title": "Slack DM",
+          "description": "Someone messages your Slack bot"
+        },
+        "mention": {
+          "title": "Slack: bot @-mentioned",
+          "description": "Someone @-mentions your bot in a channel, or follows up in a thread the bot is in"
+        },
+        "message": {
+          "title": "Slack channel messages",
+          "description": "Other messages in channels the bot is in (turn on \"Channel messages without @\" in the add-on settings)"
         }
       }
     }
