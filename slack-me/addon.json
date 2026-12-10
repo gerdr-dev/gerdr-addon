@@ -1,6 +1,6 @@
 {
   "name": "Slack 私聊（我的账号）",
-  "version": "0.7.3",
+  "version": "0.8.0",
   "description": "收别人发给你本人的 Slack 私聊，变成 Gerdr 事件；回复以你本人的身份发出。不用建 app，用你在 Slack 桌面版的登录（要装 slackctl）。",
   "icon": "icon.svg",
   "service": {
@@ -31,6 +31,12 @@
       "kind": "channel",
       "title": "Slack 频道里在跟我聊",
       "description": "小频道（人数不超过「小频道全收」）里谁说的都算；大频道里你刚在顶层说过话，之后一阵别人说的也算（设置「说话后接着收」），不用 @ 你",
+      "reply": "slack-me.send"
+    },
+    {
+      "kind": "mine",
+      "title": "Slack 我自己在对话里说的",
+      "description": "你自己在会收消息的对话里（私聊、群私聊、小频道、你参与的消息列、说话后接着收的频道顶层）说的话，不 @ 自己的；key 和那段对话的消息一样，跟着它的任务能知道你已经自己回过了。插件替 agent 发的不算",
       "reply": "slack-me.send"
     },
     {
@@ -90,6 +96,13 @@
       "description": "你在频道顶层说话之后这么久里，别人在顶层说的也收（多半是在接你的话），发成 slack-me/channel，key 是频道 id。你再说话就重新计时。0 = 不收。"
     },
     {
+      "key": "mine",
+      "title": "我自己说的也发",
+      "type": "boolean",
+      "default": true,
+      "description": "你在会收消息的对话里自己说的话发成 slack-me/mine（data.me 为 true），让跟着那段对话的任务知道你已经回过了。只有订阅了它的面板 / 会话才会收到。"
+    },
+    {
       "key": "allow",
       "title": "只收这些人的消息",
       "type": "string",
@@ -133,6 +146,10 @@
           "title": "Slack: talking with me in a channel",
           "description": "In small channels (up to \"Small channels: take all\") anyone counts; in big ones, what others say for a while after you spoke at the top level (setting \"Keep taking after I speak\"), no @ needed"
         },
+        "mine": {
+          "title": "Slack: what I said in a conversation",
+          "description": "What you say yourself (without @-ing yourself) in a conversation whose messages come in (DMs, group DMs, small channels, threads you're in, a channel's top level while \"keep listening after you speak\" lasts); same key as that conversation's messages, so its task learns you answered yourself. Not what this add-on sent for an agent"
+        },
         "reaction": {
           "title": "Slack: reaction to my message",
           "description": "Someone reacted to your message in DMs, group DMs, small channels and threads you're in; same key as that conversation's messages, so its task hears it"
@@ -160,6 +177,10 @@
           "title": "Keep listening after you speak",
           "unit": "minutes",
           "description": "For this long after you speak at a channel's top level, what others say there comes in too (likely answering you), as slack-me/channel keyed by the channel id. Speaking again restarts it. 0 = off."
+        },
+        "mine": {
+          "title": "What I say too",
+          "description": "What you say yourself in a conversation whose messages come in becomes slack-me/mine (data.me true), so whatever follows that conversation learns you answered. Only panels / sessions subscribed to it get it."
         },
         "allow": { "title": "Only from these people", "description": "Slack user IDs (U0XXXX), comma separated. Empty = everyone." },
         "maxFileMB": { "title": "Attachment size limit", "unit": "MB", "description": "Images and files are downloaded and their paths put in the event. 0 = don't." },

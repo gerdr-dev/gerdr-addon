@@ -425,9 +425,19 @@ async function onMessage(ev) {
   // for whatever acts on your behalf (2026-12-03: it was dropped like the rest of what you say). Not what this add-on
   // just posted for an agent, though: a reply that names you would come back as new work.
   const self = ev.from_self || ev.user === me;
+  // What you say in a conversation without @-ing yourself comes out as its own kind, `mine`, keyed like the others'
+  // messages there: whatever follows that conversation learns you answered it yourself. 2026-12-10: a colleague's DM
+  // question sat in a board's 待办 for hours after you had answered it in Slack, as nothing ever told the board. Its
+  // own kind, so a trigger that starts work on every DM never starts one on your own words.
+  let mine = false;
   if (self) {
     if (!ev.is_dm && (threadsOn() || afterMin())) onMine(ev, (await kindOf(ev.channel)).kind);
-    if (!me || !(ev.is_mention || mentionsMe(ev.text)) || Date.now() - (justSent.get(ev.channel) ?? 0) < 20_000) return;
+    // What this add-on just posted for an agent is known to whoever sent it
+    if (Date.now() - (justSent.get(ev.channel) ?? 0) < 20_000) return;
+    if (!me || !(ev.is_mention || mentionsMe(ev.text))) {
+      if (settings.mine === false) return;
+      mine = true;
+    }
   }
   const allow = allowList();
   if (!self && allow.length && !allow.includes(ev.user)) return;
@@ -441,7 +451,18 @@ async function onMessage(ev) {
   let kind;
   // A note to yourself is an @-mention wherever it's written, a DM included: a DM's kind says someone wrote to you.
   // In a DM it's about that conversation (keyed by it, the answer goes there); in a channel, its thread like any @.
-  if (self) {
+  if (mine) {
+    // Only where others' messages there would come in too: a DM, a group DM, a small channel, a thread you're in, a
+    // channel's top level while "keep taking after I speak" lasts (onMine above just started it)
+    if (ck === "mpim" && settings.groupDMs === false) return;
+    kind = "mine";
+    if (ck === "channel" && !small) {
+      if (ev.thread_ts && ev.thread_ts !== ev.ts) {
+        if (!threadsOn()) return;
+      } else if (afterMin()) followed = true;
+      else return;
+    }
+  } else if (self) {
     kind = "mention";
     if (ck !== "im" && ck !== "mpim" && !small && threadsOn()) joinThread(ev.channel, ev.thread_ts || ev.ts);
   } else if (ck === "im") kind = "direct";
@@ -495,10 +516,10 @@ async function onMessage(ev) {
       // @-mentioned in, the thread
       key: whole && !ev.thread_ts ? ev.channel : `${ev.channel}/${threadTs}`,
       actor: ev.user,
-      title: `${self ? T("我给自己", "Note to self") : who}: ${text.split("\n")[0].replace(/\*\*/g, "").slice(0, 80)}`,
+      title: `${mine ? T("我", "Me") : self ? T("我给自己", "Note to self") : who}: ${text.split("\n")[0].replace(/\*\*/g, "").slice(0, 80)}`,
       text: text + (files.length ? `\n\n${files.map((f) => (f.path ? `[附件] ${f.path}` : `[附件没下] ${f.name}：${f.error}`)).join("\n")}` : ""),
       url: `${ws_.url}/archives/${ev.channel}/p${ev.ts.replace(".", "")}`,
-      data: { channel: ev.channel, channelType: ck, place, user: ev.user, userName: who, ts: ev.ts, threadTs, text: raw, files, workspace: ws_.url, context, ...(self && { toSelf: true }) },
+      data: { channel: ev.channel, channelType: ck, place, user: ev.user, userName: who, ts: ev.ts, threadTs, text: raw, files, workspace: ws_.url, context, ...(mine ? { me: true } : self && { toSelf: true }) },
       // An answer goes out as you: subscribers that reply should mean to
       reply: { kind: "slack-me.send", data: { channel: ev.channel, threadTs } },
     },

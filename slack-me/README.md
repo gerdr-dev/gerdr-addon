@@ -29,6 +29,7 @@
 | `slack-me/mention` | 频道里有人 @ 你（设置里打开才有）；还有你自己 @ 自己的消息，在哪说的都算（私聊里也是），当成给自己的待办，`data.toSelf` 为 true，私聊里 key 是私聊 id | `频道/thread_ts`；小频道里同下 |
 | `slack-me/thread` | 频道里你说过话、或被 @ 过的消息列（thread），之后别人不 @ 你的回话（设置「参与过的消息列也收」，默认开） | `频道/thread_ts`，和 @ 你那条一样 |
 | `slack-me/channel` | 小频道里有人说话（设置「小频道全收」填了人数才有）；或者大频道里你刚在顶层说过话，之后「说话后接着收」那么多分钟里别人在顶层说的（默认 30 分钟）。都不用 @ 你 | 频道 id；小频道的 thread 里是 `频道/thread_ts` |
+| `slack-me/mine` | 你**自己**在上面这些对话里说的话（不 @ 自己的那种；@ 自己的是 `mention`）。插件替 agent 发出去的不算。设置「我自己说的也发」可关 | 和那段对话的消息一样 |
 | `slack-me/reaction` | 别人给**你发的消息**点了表情（私聊、群私聊、小频道，或频道里你参与的消息列） | 和那段对话的消息一样：私聊顶层是频道 id，thread 里是 `频道/thread_ts` |
 
 小频道：人数（含你）不超过「小频道全收」那个数的频道。几个人的频道多半就是在跟你说话，只是不 @ 你、也不开 thread ——
@@ -47,7 +48,7 @@ thread 的 key 和 @ 你那条一样，所以跟着那条 @ 的任务也能听�
 `ts` 是被点的那条消息，`text` 是那条消息的原文。收法是 listen 加 `--types message,reaction_added`：非消息事件 slackctl 不筛，
 整个工作区的表情都会过来，插件只留「别人点在你的消息上、且那段对话本来就收」的。
 
-你自己发的、bot 发的不算。`actor` 是发消息的人的 member ID，`data`：`{ channel, channelType, place, user, userName, ts, threadTs, text, files, workspace }`。
+除了 `slack-me/mine`，你自己发的、bot 发的都不算。`mine` 的 `data.me` 为 true：同事私聊问你、你在 Slack 里直接答了，跟着那段私聊的任务（比如还在待办里的那张卡）收到它就知道你答过了（2026-12-10）。`actor` 是发消息的人的 member ID，`data`：`{ channel, channelType, place, user, userName, ts, threadTs, text, files, workspace }`。
 `place` 是这段对话在哪、给人看的：`私聊`、`群私聊`、`#频道名 的消息列`、`#频道名`（小频道顶层），显示回复发去哪时用它，别只写对方名字 —— 「回给 某人」会被当成私聊。
 事件的 `text` / `title` 和 `data.context` 里，`<@U…>` 换成了 `@人名`；`data.text` 是 Slack 的原文，ID 还在。
 发出去时反过来：`slack-me.send` 的 text 里写 `@人名`（事件里看到的那个名字，或对方的真名 / 用户名），只要这人认得（收到过他的消息，或者在发去的那个 thread / 频道最近说过话），就换回 `<@U…>`，对方会收到提醒；直接写 `<@U…>` 也行。
