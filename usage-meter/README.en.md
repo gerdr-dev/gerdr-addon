@@ -8,7 +8,7 @@ A button in the leftmost column that always shows your Claude Code and Codex pla
 
 One row per account, stacked: Claude Code, Codex, then other agents with plan limits (Antigravity, say). Each row is the agent's logo (Claude's orange starburst, Codex's cloud logo, Antigravity's own logo, any other agent its initial on a gray tile) followed by a number: the percent used of the window that runs out first (whichever of the 5-hour and weekly ones is more used). The number is gray normally, yellow from 70%, red from 90%; "–" means no data. Like a status bar, a glance tells you whose limit it is and how much is used.
 
-The button grows with the rows: one account takes one slot, two or three make it taller.
+The button grows with the rows: one account takes one slot, two or three make it taller. The phone's drawer gives a small square that fits only one: there the button shows the account closest to running out, its logo the size of the icons next to it, the number a small badge on its corner, and a tap opens all of them.
 
 ## Hover and click
 

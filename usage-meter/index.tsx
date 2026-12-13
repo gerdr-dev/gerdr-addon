@@ -143,13 +143,13 @@ export default defineAddon({
       const gid = React.useMemo(() => `usage-meter-logo-${++gradients}`, []);
       if (u.agent === "claude")
         return (
-          <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0">
+          <svg viewBox="0 0 24 24" width={size} height={size} style={{ width: size, height: size }} className="shrink-0">
             <path fill="#D97757" d={CLAUDE} />
           </svg>
         );
       if (u.agent === "codex")
         return (
-          <svg viewBox="0 0 24 24" width={size} height={size} className="shrink-0">
+          <svg viewBox="0 0 24 24" width={size} height={size} style={{ width: size, height: size }} className="shrink-0">
             <defs>
               <linearGradient id={gid} gradientUnits="userSpaceOnUse" x1="12" x2="12" y1="0" y2="24">
                 <stop stopColor="#B1A7FF" />
@@ -192,6 +192,41 @@ export default defineAddon({
       useStore();
       const list = shown();
       const n = Math.max(1, list.length);
+      // Too small a box for a row each (a phone's drawer gives 24×24): only the account closest to running out, its
+      // logo over its number; tapping opens the panel with all of them
+      if ((height - (n - 1) * 2) / n < 10 && list.length > 1) {
+        const worst = list.reduce((a, b) => ((fullest(b) ?? -1) > (fullest(a) ?? -1) ? b : a));
+        const v = fullest(worst);
+        const num = (cls?: string) => (
+          <span
+            style={{ fontSize: 7, padding: "0 1px" }}
+            className={ui.cn(
+              cls,
+              "rounded-[3px] bg-background leading-none font-semibold tabular-nums",
+              v == null ? "text-muted-foreground/50" : v >= 90 ? "text-bad" : v >= 70 ? "text-warn" : "text-muted-foreground",
+            )}
+          >
+            {v == null ? "–" : Math.round(v)}
+          </span>
+        );
+        // A square box (the phone drawer's 24×24): the logo the size of the neighbouring icons and centred like them,
+        // the number a badge on its bottom-right corner — a logo over a number stood taller than the icons around it.
+        // The drawer forces svgs to 16px, so the logo sets its size inline
+        if (height >= 20)
+          return (
+            <div style={{ width, height }} className="relative grid place-items-center overflow-hidden">
+              <Logo u={worst} size={14} />
+              {num("absolute right-0 bottom-px")}
+            </div>
+          );
+        // A short box: side by side
+        return (
+          <div style={{ width, height, gap: 2 }} className="flex items-center justify-center overflow-hidden">
+            <Logo u={worst} size={Math.round(height * 0.7)} />
+            {num()}
+          </div>
+        );
+      }
       const row = Math.max(6, Math.min(ROW, (height - (n - 1) * ROW_GAP) / n));
       const logo = Math.round(row * 0.82);
       const font = Math.max(7, Math.round(row * 0.72));
