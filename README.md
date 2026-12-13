@@ -5,7 +5,7 @@
 | 扩展 | 做什么 |
 |---|---|
 | [今日](today) | 侧栏显示今天跑完了几个任务、花了多少钱，点开看 7 天 |
-| [额度条](usage-meter) | 侧栏底部常驻 Claude Code / Codex 的额度和重置时间 |
+| [额度](usage-meter) | 最左边一列一个按钮，每个账号一个 logo 加用了百分之几，常驻 Claude Code / Codex 的额度；悬停看重置时间 |
 | [缓存时钟](cache-clock) | 提示缓存快过期 / 已过期时，在最新一轮的时间旁边提醒；时长可设置 |
 | [常用短语](quick-phrases) | 输入框旁一个 ⚡，一点就填常说的话；右键把选中的文字引用到输入框 |
 | [复制 tab](duplicate-tab) | `prefix+a` / `prefix+i` 把当前 tab 复制到后面 / 前面 |

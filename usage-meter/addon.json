@@ -1,7 +1,7 @@
 {
   "name": "额度",
-  "version": "2.0.1",
-  "description": "最左边一列一个按钮，每个账号一个圈：Claude Code / Codex 的额度用了多少。悬停看 5 小时和本周，点开看全部额度和重置时间。",
+  "version": "2.1.0",
+  "description": "最左边一列一个按钮，每个账号一行：agent 的 logo 加用了百分之几，Claude Code / Codex 的额度一眼看清。悬停看 5 小时和本周，点开看全部额度和重置时间。",
   "icon": "icon.svg",
   "screenshots": [
     "screenshot.png"
@@ -27,7 +27,7 @@
   "i18n": {
     "en": {
       "name": "Usage",
-      "description": "A button in the leftmost column with a ring per account: how much of your Claude Code / Codex limits you've used. Hover for the 5-hour and weekly ones, click for every limit and when it resets.",
+      "description": "A button in the leftmost column with a row per account: the agent's logo and the percent used, so your Claude Code / Codex limits read at a glance. Hover for the 5-hour and weekly ones, click for every limit and when it resets.",
       "settings": {
         "view": {
           "title": "Show details in",

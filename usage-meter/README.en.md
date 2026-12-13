@@ -6,15 +6,17 @@ A button in the leftmost column that always shows your Claude Code and Codex pla
 
 ## The button
 
-One ring per account, stacked: Claude Code, Codex, then other agents with plan limits. The button grows with the rings: one account takes one slot, two or three make it taller. Each ring shows the window that runs out first (whichever of the 5-hour and weekly ones is more used), filled by the part used. Colors: the theme color under 70%, yellow from 70%, red from 90%. A gray empty ring means no data.
+One row per account, stacked: Claude Code, Codex, then other agents with plan limits (Antigravity, say). Each row is the agent's logo (Claude's orange starburst, Codex's cloud logo, Antigravity's own logo, any other agent its initial on a gray tile) followed by a number: the percent used of the window that runs out first (whichever of the 5-hour and weekly ones is more used). The number is gray normally, yellow from 70%, red from 90%; "–" means no data. Like a status bar, a glance tells you whose limit it is and how much is used.
+
+The button grows with the rows: one account takes one slot, two or three make it taller.
 
 ## Hover and click
 
-- Hover the button: a table pops up. Its columns are "5 hours" and "This week" (named once at the top, with a refresh button top-left), one row per account, each cell a ring, how much is used and when it resets (4h45m, 5d8h). Per-model weekly limits (Fable, say), once used, are indented under their account.
-- Click the button or the table: details open, a card per account listing every limit, when it resets and the exact time. ⌘K "Show usage" opens it too. Details open in a drawer on the right by default; the settings can make it a centered dialog.
+- Hover the button: the quota panel pops up. A small "Usage" title sits on top with a refresh button on its right; below it a block per account: a header with the logo, the name and the plan (muted), and any problem on the right ("Unavailable", "Stale"…); under it a line per window (5 hours, this week, and a per-model weekly limit like Fable once used): its name, a thin progress bar, how much is used and when it resets (4h45m, 5d8h). The bar is the agent's brand color, yellow from 70%, red from 90%.
+- Click the button or the panel: details open, a card per account with its logo, each limit a line with its name, when it resets and the exact time, and how much is used, with a full-width bar underneath. ⌘K "Show usage" opens it too. Details open in a drawer on the right by default; the settings can make it a centered dialog.
 
 Refreshed every 3 minutes (while the window is in front). Gerdr's backend caches it, so several open windows ask once. Accounts without plan limits (an API key, Bedrock) aren't shown.
 
 It looks and works like "My panel". If you have "My panel", turn this off: it already includes this part.
 
-Add-on features used: `g.slot("panel")`'s `icon` (drawing the rings), `iconHeight` (the button's height follows the rings) and `click` (opening details); `g.slot("overlay")` for the details; `g.usage()` to read the limits.
+Add-on features used: `g.slot("panel")`'s `icon` (drawing the logos and numbers), `iconHeight` (the button's height follows the rows) and `click` (opening details); `g.slot("overlay")` for the details; `g.usage()` to read the limits.
