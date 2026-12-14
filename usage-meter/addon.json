@@ -1,6 +1,6 @@
 {
   "name": "额度",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "最左边一列一个按钮，每个账号一行：agent 的 logo 加用了百分之几，Claude Code / Codex 的额度一眼看清。悬停看 5 小时和本周，点开看全部额度和重置时间。",
   "icon": "icon.svg",
   "screenshots": [

@@ -247,14 +247,16 @@ export default defineAddon({
               <React.Fragment key={u.agent}>
                 <Logo u={u} size={logo} />
                 <span
-                  // 100 is a digit wider than the box takes at full size
-                  style={{ fontSize: v != null && v >= 99.5 ? font - 1.5 : font, letterSpacing: v != null && v >= 99.5 ? -0.4 : undefined }}
+                  // Always two digits wide at the row's size, so a 100 doesn't widen the column and push every other
+                  // row's number away from its logo. A used-up window shows ✕ instead: 100 drawn small enough to fit
+                  // two digits looked out of place beside them, and "used up" is all it has to say
+                  style={{ fontSize: font, width: "2ch" }}
                   className={ui.cn(
-                    "min-w-[2ch] text-right leading-none font-medium tabular-nums",
+                    "flex justify-end leading-none font-medium tabular-nums",
                     v == null ? "text-muted-foreground/50" : v >= 90 ? "text-bad" : v >= 70 ? "text-warn" : "text-muted-foreground",
                   )}
                 >
-                  {v == null ? "–" : Math.round(v)}
+                  {v != null && v >= 99.5 ? "✕" : v == null ? "–" : Math.round(v)}
                 </span>
               </React.Fragment>
             );
