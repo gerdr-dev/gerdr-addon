@@ -68,6 +68,9 @@ ctx.events.reply(e, "收到，晚点看");   // 以你本人的身份贴回那�
 事件 id（`slack-me:C0…:<ts>`，发进那个 thread）、事件的 key（`C0…/<ts>`）、私信 / 群私聊 / 频道 id，或成员 id（`U0…`，插件先打开和他的私信）。
 `ctx.events.reply({ id: "", source: "slack-me", kind: "send", at: 0, reply: { kind: "slack-me.send", data: { to: "U0…" } } }, "…")`。
 
+带脚注：`ctx.events.reply(e, "收到\n\nClaude 代发", { footer: "Claude 代发" })`。`text` 的最后一段就是脚注，`footer` 再写一遍，插件就把它画成消息下面的灰色小字（Slack 的 context block，
+slackctl 发不了 block，所以这种直接调 `chat.postMessage`）；正文超过 3000 字符或 Slack 不收时，照常发文字，脚注是最后一行。
+
 只想点个表情：`ctx.events.reply(e, "已批", { react: "white_check_mark", ts: e.data.ts })`，插件用 `slackctl message react add` 以你的身份在 `ts` 那条消息上加表情，不发文字；加不上才把文字照常发出去。
 
 ## 怎么做到的

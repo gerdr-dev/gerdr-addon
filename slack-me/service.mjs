@@ -7,7 +7,8 @@
 // JSON lines, kept alive and reconnected by slackctl. Measured on an Enterprise Grid: a DM arrives on the connection of
 // any of its workspaces (DMs are org-wide), and the enterprise address itself refuses rtm.connect
 // (enterprise_is_restricted) — so one listener, on one workspace, is enough and the right one.
-// Sending goes through `slackctl message send`, so what the add-on posts is exactly what an agent with slackctl would.
+// Sending goes through `slackctl message send`, so what the add-on posts is exactly what an agent with slackctl would
+// (a message with a footer aside: slackctl can't send blocks, see postWithFooter).
 // The same credentials are still read here for the few Web API calls listen doesn't cover (names, files, long text).
 //
 // Talks to Gerdr in JSON lines: stdin gets hello / settings / event, stdout sends status / event.
@@ -658,6 +659,7 @@ async function download(ev) {
 // ---- events → Slack ----
 
 // { kind: "slack-me.send", data: { channel, threadTs?, text } }: posted as you, by slackctl
+// { ..., data: { ..., text, footer } }: text ends with the footer as its last paragraph; drawn as small grey text instead
 // { ..., data: { to, text } }: a conversation no event came from yet (a colleague an agent writes to first), named the
 // way people and agents have it — see target()
 // { ..., data: { channel, ts, react } }: an emoji reaction ("white_check_mark") on message ts instead, as you; the
@@ -690,11 +692,34 @@ async function onGerdrEvent(e) {
   if (ws_) args.unshift("--workspace", ws_.url);
   try {
     justSent.set(String(d.channel), Date.now());
-    await slackctl(args);
+    if (!(await postWithFooter(d, text))) await slackctl(args);
     justSent.set(String(d.channel), Date.now());
   } catch (err) {
     log("send failed", err.message);
     status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
+  }
+}
+
+// The footer as Slack's context line (small, grey) under the message. False = not posted, the caller sends the text as
+// it is, the footer its last line: no footer, a text over a section block's 3000 characters, or Slack refused the
+// blocks. A request that failed without Slack's answer throws instead, since the message may have gone out.
+async function postWithFooter(d, text) {
+  const footer = String(d.footer ?? "").trim();
+  if (!footer || !ws_ || !text.endsWith(footer)) return false;
+  const body = slackMarks(text.slice(0, -footer.length).trimEnd());
+  if (!body || body.length > 3000) return false;
+  const blocks = [
+    // expand: without it Slack folds a longer section behind "Show more"
+    { type: "section", expand: true, text: { type: "mrkdwn", text: body } },
+    { type: "context", elements: [{ type: "plain_text", text: footer }] },
+  ];
+  try {
+    await api("chat.postMessage", { channel: String(d.channel), text: body, blocks: JSON.stringify(blocks), ...(d.threadTs ? { thread_ts: String(d.threadTs) } : {}) });
+    return true;
+  } catch (err) {
+    if (!/^chat\.postMessage: (?!HTTP)/.test(err.message)) throw err;
+    log("posting with a footer refused, sending it as text", err.message);
+    return false;
   }
 }
 

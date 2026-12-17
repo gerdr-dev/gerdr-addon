@@ -48,6 +48,8 @@ The same as emitting a `slack-me.send` event: `{ kind: "slack-me.send", data: { 
 
 To send into a conversation no event came from yet (an agent messaging a colleague for the first time, say): leave out `channel` in `data` and give `to`, which can be a message link, an event id (`slack-me:C0…:<ts>`, into that thread), an event's key (`C0…/<ts>`), a DM / group DM / channel id, or a member id (`U0…`; the add-on opens a DM with them first). `ctx.events.reply({ id: "", source: "slack-me", kind: "send", at: 0, reply: { kind: "slack-me.send", data: { to: "U0…" } } }, "…")`.
 
+With a footer: `ctx.events.reply(e, "Got it\n\nSent by Claude", { footer: "Sent by Claude" })`. The last paragraph of `text` is the footer, named again in `footer`, and the add-on draws it as small grey text under the message (a Slack context block; slackctl can't send blocks, so this one calls `chat.postMessage` itself). When the body is over 3000 characters or Slack refuses the blocks, it goes as plain text with the footer as its last line.
+
 To just react: `ctx.events.reply(e, "Approved", { react: "white_check_mark", ts: e.data.ts })`; the add-on adds the reaction to the message at `ts` as you with `slackctl message react add` and sends no text; only when it can't is the text sent as usual.
 
 ## How it works
