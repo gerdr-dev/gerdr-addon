@@ -1,0 +1,68 @@
+{
+  "categories": [
+    {
+      "id": "messages",
+      "name": "消息来源",
+      "i18n": {
+        "en": {
+          "name": "Message sources"
+        }
+      },
+      "addons": [
+        "slack-me",
+        "feishu-me",
+        "email",
+        "gitlab",
+        "meegle",
+        "slack",
+        "feishu"
+      ]
+    },
+    {
+      "id": "voice",
+      "name": "语音",
+      "i18n": {
+        "en": {
+          "name": "Voice"
+        }
+      },
+      "addons": [
+        "voice",
+        "live-voice"
+      ]
+    },
+    {
+      "id": "display",
+      "name": "界面与显示",
+      "i18n": {
+        "en": {
+          "name": "Look and display"
+        }
+      },
+      "addons": [
+        "usage-meter",
+        "today",
+        "cache-clock",
+        "clawd-loader",
+        "theme-color"
+      ]
+    },
+    {
+      "id": "tools",
+      "name": "效率工具",
+      "i18n": {
+        "en": {
+          "name": "Productivity"
+        }
+      },
+      "addons": [
+        "quick-phrases",
+        "session-title",
+        "notify-when-done",
+        "remote-answer",
+        "duplicate-tab",
+        "lid-awake"
+      ]
+    }
+  ]
+}
