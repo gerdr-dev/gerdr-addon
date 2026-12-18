@@ -669,65 +669,106 @@ async function download(ev) {
 // text is posted only when the reaction can't be added
 async function onGerdrEvent(e) {
   if (e.kind !== "slack-me.send") return;
+  // Every event gets its receipt ("receipts": true in addon.json): whoever sent it (the Superagent's 发送 button, an
+  // agent's send_message) waits for it instead of showing "sent" the moment it emitted (2026-12-18: a post that
+  // failed and one that went out minutes late both looked sent)
+  let r;
+  try {
+    r = await deliver(e);
+  } catch (err) {
+    r = { error: err.message };
+  }
+  if (r.error) status(T(`发不出去：${r.error}`, `Couldn't send: ${r.error}`));
+  if (e.id) out({ type: "handled", event: e.id, ...(r.error ? { error: r.error } : {}), ...(r.data ? { data: r.data } : {}) });
+}
+
+// Sends one slack-me.send: { data } once it is in Slack (where: channel, ts, link), { error } when it isn't.
+async function deliver(e) {
   const d = { ...(e.data ?? {}) };
   if (!d.channel && d.to) {
     try {
       Object.assign(d, await target(String(d.to)));
     } catch (err) {
       log("send: can't tell where", d.to, err.message);
-      return status(T(`发不出去：不知道「${d.to}」是哪个对话（${err.message}）`, `Couldn't send: no conversation "${d.to}" (${err.message})`));
+      return { error: T(`不知道「${d.to}」是哪个对话（${err.message}）`, `no conversation "${d.to}" (${err.message})`) };
     }
   }
   if (d.react && d.channel && d.ts) {
     const args = ["message", "react", "add", String(d.channel), String(d.ts), String(d.react)];
     if (ws_) args.unshift("--workspace", ws_.url);
     try {
-      return void (await slackctl(args));
+      await slackctl(args);
+      return { data: { channel: String(d.channel), reacted: String(d.react) } };
     } catch (err) {
-      if (/already_reacted/.test(err.message)) return;
+      if (/already_reacted/.test(err.message)) return { data: { channel: String(d.channel), reacted: String(d.react) } };
       log("react failed, posting the text", err.message);
     }
   }
-  if (!d.channel || !d.text) return log("slack-me.send without channel / text, from", e.source);
-  const text = await mentions(String(d.text), String(d.channel), d.threadTs && String(d.threadTs));
-  const args = ["message", "send", String(d.channel), slackMarks(text)];
-  if (d.threadTs) args.push("--thread-ts", String(d.threadTs));
+  if (!d.channel || !d.text) {
+    log("slack-me.send without channel / text, from", e.source);
+    return { error: T("没有说发到哪个对话、发什么", "no conversation or no text") };
+  }
+  const channel = String(d.channel);
+  const threadTs = d.threadTs ? String(d.threadTs) : undefined;
+  const text = await mentions(String(d.text), channel, threadTs);
+  const args = ["message", "send", channel, slackMarks(text)];
+  if (threadTs) args.push("--thread-ts", threadTs);
   if (ws_) args.unshift("--workspace", ws_.url);
-  // The sender (a panel) has already shown it as sent, and nothing tells it otherwise: a post that failed on a slow
-  // network (slackctl gave up awaiting Slack's headers, 2026-12-18) is tried again, after checking it didn't land
-  // anyway (such a timeout may still have posted it), rather than only noted in the status line nobody reads.
+  // A post that failed on a slow network (slackctl gave up awaiting Slack's headers, 2026-12-18) is tried again,
+  // after checking it didn't land anyway: such a timeout may still have posted it
   const since = Date.now() / 1000 - 2;
   for (let attempt = 1; ; attempt++) {
     try {
-      justSent.set(String(d.channel), Date.now());
-      if (!(await postWithFooter(d, text))) await slackctl(args);
-      justSent.set(String(d.channel), Date.now());
-      return;
+      justSent.set(channel, Date.now());
+      const posted = (await postWithFooter(d, text)) || parseSent(await slackctl(args));
+      justSent.set(channel, Date.now());
+      return { data: where(channel, threadTs, posted?.ts) };
     } catch (err) {
       log(`send failed (attempt ${attempt})`, err.message);
-      if (attempt >= 3) return status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
+      if (attempt >= 3) return { error: err.message };
       await new Promise((r) => setTimeout(r, attempt * 10_000));
-      if (await landed(String(d.channel), d.threadTs && String(d.threadTs), since)) return log("it went out after all");
+      const ts = await landed(channel, threadTs, since);
+      if (ts) {
+        log("it went out after all");
+        return { data: where(channel, threadTs, ts) };
+      }
     }
   }
 }
 
-// Whether a message of mine reached the conversation since `since` (unix seconds). Unsure (couldn't ask) counts as
-// not: a duplicate is better than a request that silently never arrives.
+// slackctl message send prints the posted message as JSON: its ts, when it can be read
+function parseSent(stdout) {
+  try {
+    const j = JSON.parse(stdout);
+    return { ts: j.ts ?? j.message?.ts };
+  } catch {
+    return {};
+  }
+}
+
+// Where a message went, for its receipt: the link opens it in Slack (its thread's view for a reply)
+function where(channel, threadTs, ts) {
+  const w = { channel, ...(threadTs ? { threadTs } : {}), ...(ts ? { ts: String(ts) } : {}) };
+  if (ts && ws_) w.link = `${ws_.url}/archives/${channel}/p${String(ts).replace(".", "")}${threadTs ? `?thread_ts=${threadTs}` : ""}`;
+  return w;
+}
+
+// The ts of a message of mine that reached the conversation since `since` (unix seconds), "" when none. Unsure
+// (couldn't ask) counts as none: a duplicate is better than a request that silently never arrives.
 async function landed(channel, threadTs, since) {
-  if (!ws_ || !me) return false;
+  if (!ws_ || !me) return "";
   try {
     const j = threadTs
       ? await api("conversations.replies", { channel, ts: threadTs, oldest: String(since), limit: "50" })
       : await api("conversations.history", { channel, oldest: String(since), limit: "50" });
-    return (j.messages ?? []).some((m) => m.user === me && +m.ts >= since && m.ts !== threadTs);
+    return (j.messages ?? []).find((m) => m.user === me && +m.ts >= since && m.ts !== threadTs)?.ts ?? "";
   } catch (err) {
     log("send: couldn't check whether it went out", err.message);
-    return false;
+    return "";
   }
 }
 
-// The footer as Slack's context line (small, grey) under the message. False = not posted, the caller sends the text as
+// The footer as Slack's context line (small, grey) under the message: { ts } once posted. False = not posted, the caller sends the text as
 // it is, the footer its last line: no footer, a text over a section block's 3000 characters, or Slack refused the
 // blocks. A request that failed without Slack's answer throws instead, since the message may have gone out.
 async function postWithFooter(d, text) {
@@ -741,8 +782,8 @@ async function postWithFooter(d, text) {
     { type: "context", elements: [{ type: "plain_text", text: footer }] },
   ];
   try {
-    await api("chat.postMessage", { channel: String(d.channel), text: body, blocks: JSON.stringify(blocks), ...(d.threadTs ? { thread_ts: String(d.threadTs) } : {}) });
-    return true;
+    const j = await api("chat.postMessage", { channel: String(d.channel), text: body, blocks: JSON.stringify(blocks), ...(d.threadTs ? { thread_ts: String(d.threadTs) } : {}) });
+    return { ts: j.ts };
   } catch (err) {
     if (!/^chat\.postMessage: (?!HTTP)/.test(err.message)) throw err;
     log("posting with a footer refused, sending it as text", err.message);
