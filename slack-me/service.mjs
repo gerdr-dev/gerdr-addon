@@ -122,6 +122,9 @@ async function api(method, params = {}) {
     method: "POST",
     headers: { Authorization: `Bearer ${ws_.token}`, Cookie: ws_.cookie, "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(params),
+    // fetch has no deadline of its own: on a slow network a lookup before a send held the post back over 3 minutes
+    // (2026-12-18), long enough for the agent to post it again by hand
+    signal: AbortSignal.timeout(15_000),
   });
   const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
   if (!j.ok) {
@@ -690,13 +693,37 @@ async function onGerdrEvent(e) {
   const args = ["message", "send", String(d.channel), slackMarks(text)];
   if (d.threadTs) args.push("--thread-ts", String(d.threadTs));
   if (ws_) args.unshift("--workspace", ws_.url);
+  // The sender (a panel) has already shown it as sent, and nothing tells it otherwise: a post that failed on a slow
+  // network (slackctl gave up awaiting Slack's headers, 2026-12-18) is tried again, after checking it didn't land
+  // anyway (such a timeout may still have posted it), rather than only noted in the status line nobody reads.
+  const since = Date.now() / 1000 - 2;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      justSent.set(String(d.channel), Date.now());
+      if (!(await postWithFooter(d, text))) await slackctl(args);
+      justSent.set(String(d.channel), Date.now());
+      return;
+    } catch (err) {
+      log(`send failed (attempt ${attempt})`, err.message);
+      if (attempt >= 3) return status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
+      await new Promise((r) => setTimeout(r, attempt * 10_000));
+      if (await landed(String(d.channel), d.threadTs && String(d.threadTs), since)) return log("it went out after all");
+    }
+  }
+}
+
+// Whether a message of mine reached the conversation since `since` (unix seconds). Unsure (couldn't ask) counts as
+// not: a duplicate is better than a request that silently never arrives.
+async function landed(channel, threadTs, since) {
+  if (!ws_ || !me) return false;
   try {
-    justSent.set(String(d.channel), Date.now());
-    if (!(await postWithFooter(d, text))) await slackctl(args);
-    justSent.set(String(d.channel), Date.now());
+    const j = threadTs
+      ? await api("conversations.replies", { channel, ts: threadTs, oldest: String(since), limit: "50" })
+      : await api("conversations.history", { channel, oldest: String(since), limit: "50" });
+    return (j.messages ?? []).some((m) => m.user === me && +m.ts >= since && m.ts !== threadTs);
   } catch (err) {
-    log("send failed", err.message);
-    status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
+    log("send: couldn't check whether it went out", err.message);
+    return false;
   }
 }
 
@@ -728,7 +755,8 @@ async function postWithFooter(d, text) {
 // looked up, plus the people in the thread / recent channel talk it goes to — becomes <@U…> again, longest name first
 // ("@Clark (Ran Ya)" before "@Clark"). <@U…> written by the agent passes through as it is.
 async function mentions(text, channel, threadTs) {
-  if (!text.includes("@") || !ws_) return text;
+  // Only "@name" needs looking up: "<@U…>" and e-mail addresses don't
+  if (!/(^|[^<\w])@[^\s<]/.test(text) || !ws_) return text;
   try {
     const j = threadTs
       ? await api("conversations.replies", { channel, ts: threadTs, limit: "200" })
