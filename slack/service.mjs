@@ -211,7 +211,7 @@ async function onSlackEvent(ev) {
       // Who said it, as Slack knows them: subscribers decide who may ask for work by it (the same field for every source)
       actor: ev.user,
       title: `${who}: ${clean.split("\n")[0].slice(0, 80)}`,
-      text: clean + (files.length ? `\n\n${files.map((f) => (f.path ? `[附件] ${f.path}` : `[附件没下] ${f.name}：${f.error}`)).join("\n")}` : ""),
+      text: clean + (files.length ? `\n\n${files.map((f) => (f.path ? T(`[附件] ${f.path}`, `[attachment] ${f.path}`) : T(`[附件没下] ${f.name}：${f.error}`, `[attachment not downloaded] ${f.name}: ${f.error}`))).join("\n")}` : ""),
       url: me.url ? `${me.url}/archives/${ev.channel}/p${ev.ts.replace(".", "")}` : undefined,
       data: { channel: ev.channel, channelType: ev.channel_type, user: ev.user, userName: who, ts: ev.ts, threadTs, text: clean, files, team: me.team },
       // Where an answer goes: a subscriber's ctx.events.reply comes back to us as slack.send with this plus its text
@@ -227,17 +227,17 @@ async function download(ev) {
   for (const f of ev.files) {
     const item = { name: f.name, mimetype: f.mimetype, size: f.size };
     if (!max) {
-      got.push({ ...item, error: "没开下载" });
+      got.push({ ...item, error: T("没开下载", "downloads off") });
       continue;
     }
     if (f.size > max) {
-      got.push({ ...item, error: `超过 ${settings.maxFileMB} MB` });
+      got.push({ ...item, error: T(`超过 ${settings.maxFileMB} MB`, `over ${settings.maxFileMB} MB`) });
       continue;
     }
     try {
       const r = await fetch(f.url_private_download || f.url_private, { headers: { Authorization: `Bearer ${settings.botToken}` } });
       // Without files:read Slack answers 200 with its login page, not an error
-      if (!r.ok || (r.headers.get("content-type") ?? "").startsWith("text/html")) throw new Error("下不了（多半缺 files:read scope）");
+      if (!r.ok || (r.headers.get("content-type") ?? "").startsWith("text/html")) throw new Error(T("下不了（多半缺 files:read scope）", "couldn't download (most likely missing the files:read scope)"));
       const dir = path.join(DATA, "files", ev.channel, ev.ts);
       await mkdir(dir, { recursive: true });
       const p = path.join(dir, path.basename(f.name || f.id));

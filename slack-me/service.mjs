@@ -505,7 +505,7 @@ async function onMessage(ev) {
   // nothing to whoever reads it without the question it answers
   // Where it was said, in words, for whoever shows an answer going back: "回给 乔巴" read as a DM when it went to a
   // channel's thread (2026-11-23)
-  const chan = info.name ? `#${info.name}` : "频道";
+  const chan = info.name ? `#${info.name}` : T("频道", "channel");
   const place = ck === "im" ? T("私聊", "DM") : ck === "mpim" ? T("群私聊", "group DM") : threadTs ? T(`${chan} 的消息列`, `${chan} thread`) : chan;
   const context = await before(ev.channel, ev.ts, ev.thread_ts).catch((e) => (log("fetch context failed", e.message), []));
   out({
@@ -518,7 +518,7 @@ async function onMessage(ev) {
       key: whole && !ev.thread_ts ? ev.channel : `${ev.channel}/${threadTs}`,
       actor: ev.user,
       title: `${mine ? T("我", "Me") : self ? T("我给自己", "Note to self") : who}: ${text.split("\n")[0].replace(/\*\*/g, "").slice(0, 80)}`,
-      text: text + (files.length ? `\n\n${files.map((f) => (f.path ? `[附件] ${f.path}` : `[附件没下] ${f.name}：${f.error}`)).join("\n")}` : ""),
+      text: text + (files.length ? `\n\n${files.map((f) => (f.path ? T(`[附件] ${f.path}`, `[attachment] ${f.path}`) : T(`[附件没下] ${f.name}：${f.error}`, `[attachment not downloaded] ${f.name}: ${f.error}`))).join("\n")}` : ""),
       url: `${ws_.url}/archives/${ev.channel}/p${ev.ts.replace(".", "")}`,
       data: { channel: ev.channel, channelType: ck, place, user: ev.user, userName: who, ts: ev.ts, threadTs, text: raw, files, workspace: ws_.url, context, ...(mine ? { me: true } : self && { toSelf: true }) },
       // An answer goes out as you: subscribers that reply should mean to
@@ -560,7 +560,7 @@ async function onReaction(ev) {
   const said = msg ? (await readable(msg.text ?? "")).split("\n")[0].replace(/\*\*/g, "").slice(0, 60) : "";
   const emoji = `:${ev.reaction}:`;
   const text = T(`${who} 给你的消息${said ? `「${said}」` : ""}点了 ${emoji}`, `${who} reacted ${emoji} to your message${said ? ` "${said}"` : ""}`);
-  const chan = info.name ? `#${info.name}` : "频道";
+  const chan = info.name ? `#${info.name}` : T("频道", "channel");
   const place = ck === "im" ? T("私聊", "DM") : ck === "mpim" ? T("群私聊", "group DM") : key === channel ? chan : T(`${chan} 的消息列`, `${chan} thread`);
   const replyThread = key === channel ? undefined : key.slice(channel.length + 1);
   out({
@@ -598,7 +598,7 @@ async function before(channel, ts, threadTs) {
     const mine = m.user === me;
     const name = m.bot_id && !m.user ? m.username || "bot" : await nameOf(m.user);
     const sh = await withShared(m.text, m);
-    const text = (await readable(sh.text)).slice(0, 600) + (sh.files.length ? ` [附件：${sh.files.map((f) => f.name).join("、")}]` : "");
+    const text = (await readable(sh.text)).slice(0, 600) + (sh.files.length ? T(` [附件：${sh.files.map((f) => f.name).join("、")}]`, ` [attachments: ${sh.files.map((f) => f.name).join(", ")}]`) : "");
     out.push({ who: name, me: mine, text, at: Math.round(Number(m.ts) * 1000) });
   }
   return out;

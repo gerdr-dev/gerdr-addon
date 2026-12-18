@@ -1274,7 +1274,7 @@ async function handleMail(acct, server, uid, raw, truncated) {
 
   // Gerdr keeps an event's text to 20 000 bytes (cut anywhere); data.text holds more, for whoever reads it.
   const body = cutChars(main, 50_000);
-  const fileLines = files.map((f) => (f.path ? `[附件] ${f.path}` : `[附件没下] ${f.name}：${f.error}`)).join("\n");
+  const fileLines = files.map((f) => (f.path ? T(`[附件] ${f.path}`, `[attachment] ${f.path}`) : T(`[附件没下] ${f.name}：${f.error}`, `[attachment not downloaded] ${f.name}: ${f.error}`))).join("\n");
   const subjLine = subject ? `${T("主题", "Subject")}: ${subject}` : "";
   const room = 19_000 - Buffer.byteLength(subjLine + fileLines) - 20;
   const fullText = [subjLine, cutBytes(body, room), fileLines].filter(Boolean).join("\n\n");

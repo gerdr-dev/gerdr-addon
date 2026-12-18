@@ -1,6 +1,6 @@
 {
   "name": "飞书私聊（我的账号）",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "收别人发给你本人的飞书 / Lark 私聊（可选群里 @ 你和参与过的话题），变成 Gerdr 事件；回复以你本人的身份发出。用官方 lark-cli 的个人登录（--as user）轮询。",
   "icon": "icon.png",
   "service": {

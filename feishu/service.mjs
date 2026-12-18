@@ -971,7 +971,7 @@ async function onFeishuEvent(body) {
       ? T(`${groupLabel} 的话题`, `${groupLabel} thread`)
       : groupLabel;
 
-  const fileLines = files.map((f) => (f.path ? `[附件] ${f.path}` : `[附件没下] ${f.name}：${f.error}`)).join("\n");
+  const fileLines = files.map((f) => (f.path ? T(`[附件] ${f.path}`, `[attachment] ${f.path}`) : T(`[附件没下] ${f.name}：${f.error}`, `[attachment not downloaded] ${f.name}: ${f.error}`))).join("\n");
   const fullText = clean + (fileLines ? `${clean ? "\n\n" : ""}${fileLines}` : "");
   const titleBody = (clean || files[0]?.name || `[${msg.message_type}]`).split("\n")[0].slice(0, 80);
 

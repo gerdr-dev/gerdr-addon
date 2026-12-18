@@ -387,7 +387,7 @@ async function fetchContext(chatId, messageId, threadId, createTimeMs, curPositi
         const sid = senderIdOf(m);
         const mine = Boolean(me?.openId && sid === me.openId);
         const text = cleanMessageText(m.content, m.mentions).slice(0, 600);
-        return { who: mine ? me.userName || "我" : senderNameOf(m), me: mine, text, at: parseTimeMs(m.create_time) };
+        return { who: mine ? me.userName || T("我", "me") : senderNameOf(m), me: mine, text, at: parseTimeMs(m.create_time) };
       })
       .filter((c) => c.text);
   } catch (e) {
@@ -667,7 +667,7 @@ async function emitMessage(item) {
       ? T(`${groupName} 的话题`, `${groupName} thread`)
       : groupName;
 
-  const fileLines = files.map((f) => (f.path ? `[附件] ${f.path}` : `[附件没下] ${f.name}：${f.error}`)).join("\n");
+  const fileLines = files.map((f) => (f.path ? T(`[附件] ${f.path}`, `[attachment] ${f.path}`) : T(`[附件没下] ${f.name}：${f.error}`, `[attachment not downloaded] ${f.name}: ${f.error}`))).join("\n");
   const fullText = rawText + (fileLines ? `${rawText ? "\n\n" : ""}${fileLines}` : "");
   const titleBody = (rawText || files[0]?.name || `[${msg.msg_type || "message"}]`).split("\n")[0].slice(0, 80);
 
