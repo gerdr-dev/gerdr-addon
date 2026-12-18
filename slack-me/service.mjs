@@ -506,7 +506,7 @@ async function onMessage(ev) {
   // Where it was said, in words, for whoever shows an answer going back: "回给 乔巴" read as a DM when it went to a
   // channel's thread (2026-11-23)
   const chan = info.name ? `#${info.name}` : "频道";
-  const place = ck === "im" ? "私聊" : ck === "mpim" ? "群私聊" : threadTs ? `${chan} 的消息列` : chan;
+  const place = ck === "im" ? T("私聊", "DM") : ck === "mpim" ? T("群私聊", "group DM") : threadTs ? T(`${chan} 的消息列`, `${chan} thread`) : chan;
   const context = await before(ev.channel, ev.ts, ev.thread_ts).catch((e) => (log("fetch context failed", e.message), []));
   out({
     type: "event",
@@ -561,7 +561,7 @@ async function onReaction(ev) {
   const emoji = `:${ev.reaction}:`;
   const text = T(`${who} 给你的消息${said ? `「${said}」` : ""}点了 ${emoji}`, `${who} reacted ${emoji} to your message${said ? ` "${said}"` : ""}`);
   const chan = info.name ? `#${info.name}` : "频道";
-  const place = ck === "im" ? "私聊" : ck === "mpim" ? "群私聊" : key === channel ? chan : `${chan} 的消息列`;
+  const place = ck === "im" ? T("私聊", "DM") : ck === "mpim" ? T("群私聊", "group DM") : key === channel ? chan : T(`${chan} 的消息列`, `${chan} thread`);
   const replyThread = key === channel ? undefined : key.slice(channel.length + 1);
   out({
     type: "event",
