@@ -67,7 +67,6 @@ The add-on adds the reaction to that message and sends no text; only when it can
 ## Using it in panels
 
 - **Superagent panel**: tick `Feishu DM` (`feishu/dm`) or `Feishu: bot @-mentioned in a group` (`feishu/mention`) in the panel's Settings → Triggers.
-- **Answer in chat (remote-answer)**: pick `Feishu / Lark` under "Chat to use" in its settings and message the bot once; when an agent waits for approval it's sent to Feishu, and replying with a number lets it go on.
 - **A conversation subscribing directly**: `gerdr event watch --on feishu/dm --note "Handle this for me"`.
 
 ## Security

@@ -57,9 +57,7 @@
       },
       "addons": [
         "quick-phrases",
-        "session-title",
         "notify-when-done",
-        "remote-answer",
         "duplicate-tab",
         "lid-awake"
       ]

@@ -69,7 +69,6 @@ ctx.events.reply(e, "已收到", { react: "OK", message_id: e.data.message_id })
 ## 面板里怎么接
 
 - **Superagent 面板**：在面板「设置 → 触发器」里直接勾选 `飞书私信`（`feishu/dm`）或 `飞书群里 @ 了机器人`（`feishu/mention`）即可。
-- **在聊天里审批（remote-answer）**：在插件设置「发到哪个聊天」里选 `飞书`，再私信机器人一句，agent 等审批时就会发到飞书，回个数字继续跑。
 - **会话直接订阅**：`gerdr event watch --on feishu/dm --note "帮我处理一下"`。
 
 ## 安全

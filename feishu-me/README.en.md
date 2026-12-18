@@ -46,7 +46,7 @@ Turns messages others send **you yourself** on Feishu / Lark, group messages tha
 - `place` describes where, for people: `私聊` (direct chat), the group's name, or `<group> 的话题` (a thread in it).
 - `context` carries up to 8 earlier messages of the conversation (within two days, yours included as `me: true`).
 
-> Deliberately not called `dm`: in Gerdr `dm` means "a direct message I send my own bot", and add-ons like [Answer in chat](../remote-answer) send approvals to the latest `dm`. Someone else messaging you isn't that kind of conversation; mixed in, approvals would go to a colleague.
+> Deliberately not called `dm`: in Gerdr `dm` means "a direct message I send my own bot", and add-ons like [Answer in chat](../_archive/remote-answer) send approvals to the latest `dm`. Someone else messaging you isn't that kind of conversation; mixed in, approvals would go to a colleague.
 
 Fill the group IDs to take bot messages from into "Groups to receive bot messages from", comma-separated. Find an ID with `lark-cli im +chat-search --as user --query "group name"`; the add-on reads these groups with the same account. Each group is taken from when it's added. A bot event's `actor` is the sender's app ID (`cli_…`), usable as a sender filter in panel triggers. Events carry the message text and its Feishu link (when there is one), for panels handling alerts.
 
