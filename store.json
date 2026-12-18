@@ -57,8 +57,6 @@
       },
       "addons": [
         "quick-phrases",
-        "notify-when-done",
-        "duplicate-tab",
         "lid-awake"
       ]
     }
