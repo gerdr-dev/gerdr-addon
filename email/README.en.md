@@ -49,6 +49,6 @@ To send a new mail, emit an `email.send` event (with the add-on installed, agent
 gerdr event emit '{"source":"agent","kind":"email.send","data":{"from":"me@gmail.com","to":"a@b.com","subject":"Weekly report","text":"See attached","attachments":["/path/report.pdf"]}}'
 ```
 
-`data` fields: `from` (which mailbox to send from; may be left out with one mailbox, with several the first is used), `to` (required, a string or an array), `cc`, `bcc`, `subject`, `text`, `html` (optional; with it an HTML version is sent too), `attachments` (local file paths, 25MB in total at most), `inReplyTo` / `references` (for replies). A copy of what's sent goes into "Sent" by default (Gmail and iCloud save it themselves, so it isn't added twice).
+`data` fields: `from` (which mailbox to send from; may be left out with one mailbox, with several the first is used), `to` (required, a string or an array), `cc`, `bcc`, `subject`, `text`, `html` (optional; with it an HTML version is sent too), `attachments` (local file paths, 25MB in total at most; `files` works too), `inReplyTo` / `references` (for replies). A copy of what's sent goes into "Sent" by default (Gmail and iCloud save it themselves, so it isn't added twice).
 
 When sending fails, the add-on's status (Settings → Add-ons → Installed) shows why; the log is at `~/.gerdr/logs/addons/email.log`.

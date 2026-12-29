@@ -704,7 +704,7 @@ async function emitMessage(item) {
         context,
         brand: me?.brand || "feishu",
       },
-      reply: { kind: "feishu-me.send", data: replyData },
+      reply: { kind: "feishu-me.send", data: { ...replyData, takesFiles: true } },
     },
   });
 }
@@ -855,22 +855,72 @@ function schedule() {
 
 // ---- Gerdr events → Feishu (as you) ----
 
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+const MAX_IMAGE = 10 << 20; // Feishu's limit for an image; a bigger one goes as a file
+
+// The files a sender hands over with the text (data.files: absolute paths of this computer), checked before anything goes
+// out: a file that isn't there leaves nothing posted. Reply addresses say `takesFiles`, so senders know they may.
+async function localFiles(d) {
+  const files = [];
+  for (const p of Array.isArray(d.files) ? d.files : []) {
+    const file = String(p).replace(/^~(?=[\\/])/, os.homedir());
+    const st = await stat(file).catch(() => null);
+    if (!st?.isFile()) throw new Error(T(`找不到文件 ${file}`, `no file ${file}`));
+    if (!st.size) throw new Error(T(`文件是空的：${file}`, `the file is empty: ${file}`));
+    files.push({ file, name: path.basename(file), size: st.size, image: IMAGE.test(file) && st.size <= MAX_IMAGE });
+  }
+  return files;
+}
+
+// The files on Feishu, shown nowhere yet: images to put under the text in the same message, the others a message each
+// (Feishu has no message with both text and a file)
+async function upload(files) {
+  const images = [];
+  const others = [];
+  for (const f of files) {
+    // lark-cli refuses absolute paths: run in the file's folder
+    const [what, data] = f.image ? ["images", { image_type: "message" }] : ["files", { file_type: "stream", file_name: f.name }];
+    try {
+      const r = await larkCli(["im", what, "create", "--as", "user", "--data", JSON.stringify(data), "--file", `${f.image ? "image" : "file"}=./${f.name}`, "--format", "json"], { cwd: path.dirname(f.file) });
+      const key = f.image ? r?.data?.image_key : r?.data?.file_key;
+      if (!key) throw new Error("no key");
+      if (f.image) images.push(key);
+      else others.push({ name: f.name, key });
+    } catch (err) {
+      throw new Error(T(`${f.name} 传不上去：${err.message}`, `couldn't upload ${f.name}: ${err.message}`));
+    }
+  }
+  return { images, others };
+}
+
 async function sendReply(d) {
   const text = String(d.text);
-  let res = null;
-
-  if (d.reply_to) {
-    const attempts = d.reply_in_thread
-      ? [
-          ["--markdown", text, "--reply-in-thread"],
-          ["--text", text, "--reply-in-thread"],
-          ["--markdown", text],
-          ["--text", text],
-        ]
+  const { images, others } = await upload(await localFiles(d));
+  // Plain text can't hold the images, so with some it is no way out
+  await post(
+    d,
+    images.length
+      ? [["--msg-type", "post", "--content", JSON.stringify({ zh_cn: { content: [[{ tag: "md", text }], ...images.map((image_key) => [{ tag: "img", image_key }])] } })]]
       : [
           ["--markdown", text],
           ["--text", text],
-        ];
+        ],
+  );
+  for (const f of others) {
+    try {
+      await post(d, [["--msg-type", "file", "--content", JSON.stringify({ file_key: f.key })]]);
+    } catch (err) {
+      throw new Error(T(`文字已经发出去了，但 ${f.name} 没发出去：${err.message}`, `the text went out, but ${f.name} didn't: ${err.message}`));
+    }
+  }
+}
+
+// One message; ways: the content flags to try, in order
+async function post(d, ways) {
+  let res = null;
+
+  if (d.reply_to) {
+    const attempts = [...(d.reply_in_thread ? ways.map((w) => [...w, "--reply-in-thread"]) : []), ...ways];
     for (const extra of attempts) {
       try {
         res = await larkCli(["im", "+messages-reply", "--as", "user", "--message-id", String(d.reply_to), ...extra, "--format", "json"]);
@@ -889,9 +939,9 @@ async function sendReply(d) {
 
   if (!d.chat_id) throw new Error("missing chat_id");
   let lastErr;
-  for (const flag of ["--markdown", "--text"]) {
+  for (const way of ways) {
     try {
-      res = await larkCli(["im", "+messages-send", "--as", "user", "--chat-id", String(d.chat_id), flag, text, "--format", "json"]);
+      res = await larkCli(["im", "+messages-send", "--as", "user", "--chat-id", String(d.chat_id), ...way, "--format", "json"]);
       const sentId = res?.data?.message_id;
       if (sentId) {
         markSeen(sentId);
@@ -900,14 +950,28 @@ async function sendReply(d) {
       return;
     } catch (err) {
       lastErr = err;
-      log(`send attempt (${flag}) failed:`, err.message);
+      log(`send attempt (${way[0]}) failed:`, err.message);
     }
   }
   throw lastErr;
 }
 
+// Every event gets its receipt ("receipts": true in addon.json): whoever sent it waits for it, and learns why when it
+// didn't go out, instead of taking it as sent the moment it was emitted.
 async function onGerdrEvent(e) {
   if (e.kind !== "feishu-me.send") return;
+  let error;
+  try {
+    await deliver(e);
+  } catch (err) {
+    error = err.message;
+    log("send failed:", error);
+    status(T(`发不出去：${error}`, `Couldn't send: ${error}`));
+  }
+  if (e.id) out({ type: "handled", event: e.id, ...(error ? { error } : {}) });
+}
+
+async function deliver(e) {
   const d = e.data ?? {};
   const reactTarget = d.message_id || d.reply_to;
   if (d.react && reactTarget) {
@@ -930,16 +994,8 @@ async function onGerdrEvent(e) {
       log("react failed, posting text:", err.message);
     }
   }
-  if ((!d.chat_id && !d.reply_to) || !d.text) {
-    log("feishu-me.send without chat_id / text, from", e.source);
-    return;
-  }
-  try {
-    await sendReply(d);
-  } catch (err) {
-    log("send failed:", err.message);
-    status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
-  }
+  if ((!d.chat_id && !d.reply_to) || !d.text) throw new Error(T("没有说发到哪个对话、发什么", "no conversation or no text"));
+  await sendReply(d);
 }
 
 // ---- Gerdr IPC ----

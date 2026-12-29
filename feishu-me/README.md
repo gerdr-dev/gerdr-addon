@@ -58,6 +58,8 @@ ctx.events.reply(e, "收到，晚点我看下");   // 以你本人的身份回�
 
 等价于发一个 `feishu-me.send` 事件：`{ kind: "feishu-me.send", data: { chat_id, reply_to?, reply_in_thread?, text } }`，插件调 `lark-cli im +messages-send / +messages-reply --as user` 发出去。
 
+带图片或文件：`ctx.events.reply(e, "页面效果", { files: ["/绝对/路径/a.png"] })`。图片和文字在同一条消息里；其它文件（和超过 10MB 的图）飞书不能和文字放一起，跟在后面各发一条。要 `im:resource` 权限；有一个读不了或传不上去就都不发。
+
 只想点个表情（飞书表情编码如 `OK` / `THUMBSUP` / `DONE`）：
 
 ```ts

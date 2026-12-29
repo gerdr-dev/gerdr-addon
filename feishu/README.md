@@ -58,6 +58,8 @@ ctx.events.reply(e, "收到，已建任务 t9");   // 私聊直接回会话；�
 
 等价于发一个 `feishu.send` 事件：`{ kind: "feishu.send", data: { chat_id, reply_to?, reply_in_thread?, text } }`。回复默认用飞书富文本 `md` 渲染 Markdown（失败时自动降级为纯文本）。
 
+带图片或文件：`ctx.events.reply(e, "页面效果", { files: ["/绝对/路径/a.png"] })`。图片和文字在同一条消息里；其它文件（和超过 10MB 的图）飞书不能和文字放一起，跟在后面各发一条。要 `im:resource` 权限；有一个读不了或传不上去就都不发。
+
 只想点个表情（比如 `DONE` / `OK` / `THUMBSUP`，飞书表情编码）：
 
 ```ts

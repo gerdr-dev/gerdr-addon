@@ -1070,7 +1070,8 @@ async function buildMessage({ from, to, cc, subject, text, html, inReplyTo, refe
     let total = 0;
     for (const p of attachments) {
       const file = String(p);
-      const st = await stat(file);
+      const st = await stat(file).catch(() => null);
+      if (!st?.isFile()) throw new Error(T(`找不到文件 ${file}`, `No file ${file}`));
       total += st.size;
       if (total > 25 * MB) throw new Error(T("附件加起来超过 25MB，大多数邮箱收不了", "Attachments exceed 25 MB, which most mail servers refuse"));
       const name = path.basename(file);
@@ -1333,6 +1334,7 @@ async function handleMail(acct, server, uid, raw, truncated) {
           inReplyTo: messageId,
           references: [...references, messageId].slice(-20),
           thread: key,
+          takesFiles: true,
         },
       },
     },
@@ -1523,6 +1525,7 @@ function pickAccount(d) {
 }
 
 async function sendMail(d) {
+  if (d.text == null && !d.html) throw new Error(T("没有正文", "No text"));
   const acct = pickAccount(d);
   if (!credsOK(acct)) throw new Error(T(`${acct.email} 的密码没填`, `No password for ${acct.email}`));
   const server = runners.get(acct.email.toLowerCase())?.server || (await resolveServers(acct));
@@ -1540,7 +1543,8 @@ async function sendMail(d) {
     html: d.html ? String(d.html) : "",
     inReplyTo: d.inReplyTo ? String(d.inReplyTo).replace(/[<>]/g, "") : "",
     references: (Array.isArray(d.references) ? d.references : ids(d.references)).map((x) => String(x).replace(/[<>]/g, "")),
-    attachments: Array.isArray(d.attachments) ? d.attachments : d.attachments ? [d.attachments] : [],
+    // files: what chat sources take them as too, so whoever answers any source (takesFiles) says it one way
+    attachments: [d.attachments, d.files].flat().filter(Boolean),
   });
   const rcpts = [...new Set([...to, ...cc, ...bcc].map((a) => a.addr))];
   await smtpSend(server.smtp, server.user, acct.password, from.addr, rcpts, raw);
@@ -1552,20 +1556,20 @@ async function sendMail(d) {
   if (settings.saveSent !== false && !server.keepsSent) await saveToSent(server, acct, raw);
 }
 
+// Every event gets its receipt ("receipts": true in addon.json): whoever sent it waits for it, and learns why when it
+// didn't go out, instead of taking it as sent the moment it was emitted.
 async function onGerdrEvent(e) {
   if (e.kind !== "email.send") return;
-  const d = e.data ?? {};
-  if (d.text == null && !d.html) {
-    log("email.send without text, from", e.source);
-    return;
-  }
+  let error;
   try {
-    await sendMail(d);
+    await sendMail(e.data ?? {});
   } catch (err) {
-    log("send failed", err.stack || err.message);
-    status(T(`发信失败：${err.message}`, `Couldn't send: ${err.message}`));
+    error = err.message;
+    log("send failed:", error);
+    status(T(`发信失败：${error}`, `Couldn't send: ${error}`));
     setTimeout(() => report(), 5 * 60_000).unref();
   }
+  if (e.id) out({ type: "handled", event: e.id, ...(error ? { error } : {}) });
 }
 
 // ---------------------------------------------------------------------------------------------------------------

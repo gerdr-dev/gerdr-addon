@@ -18,7 +18,7 @@
 
 import { createInterface } from "node:readline";
 import { execFile } from "node:child_process";
-import { access, mkdir, readFile, readdir, writeFile, rename } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, stat, writeFile, rename } from "node:fs/promises";
 import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -413,7 +413,7 @@ async function emitTodo(wid, project, entries) {
         files: desc.files,
         context: cs.slice(-CONTEXT).map((c) => ({ who: names.get(String(c.creator)) || String(c.creator), me: String(c.creator) === me.key || undefined, text: said(c).slice(0, 600), at: atMs(c.created_at) })),
       },
-      reply: { kind: "meegle.comment", data: { project, workItemId: wid } },
+      reply: { kind: "meegle.comment", data: { project, workItemId: wid, takesFiles: true } },
     },
   });
 }
@@ -447,7 +447,7 @@ async function emitComment(wid, project, c, all) {
         files,
         context: prior.map((x) => ({ who: names.get(String(x.creator)) || String(x.creator), me: String(x.creator) === me.key || undefined, text: said(x).slice(0, 600), at: atMs(x.created_at) })),
       },
-      reply: { kind: "meegle.comment", data: { project, workItemId: wid } },
+      reply: { kind: "meegle.comment", data: { project, workItemId: wid, takesFiles: true } },
     },
   });
 }
@@ -461,19 +461,69 @@ function schedule() {
 
 // ---- replies: a comment, as you ----
 
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+
+// The files a sender hands over with the text (data.files: absolute paths of this computer), checked before anything goes
+// out: a file that isn't there leaves nothing posted. Reply addresses say `takesFiles`, so senders know they may.
+async function localFiles(d) {
+  const files = [];
+  for (const p of Array.isArray(d.files) ? d.files : []) {
+    const file = String(p).replace(/^~(?=[\\/])/, os.homedir());
+    const st = await stat(file).catch(() => null);
+    if (!st?.isFile()) throw new Error(T(`找不到文件 ${file}`, `no file ${file}`));
+    if (!st.size) throw new Error(T(`文件是空的：${file}`, `the file is empty: ${file}`));
+    files.push({ file, name: path.basename(file), size: st.size, image: IMAGE.test(file) });
+  }
+  return files;
+}
+
+// Every event gets its receipt ("receipts": true in addon.json): whoever sent it waits for it, and learns why when it
+// didn't go out, instead of taking it as sent the moment it was emitted.
 async function onGerdrEvent(e) {
   if (e.kind !== "meegle.comment") return;
-  const d = e.data ?? {};
-  if (!d.project || !d.workItemId || !d.text) return log("meegle.comment without project / workItemId / text, from", e.source);
+  let error;
   try {
-    const r = await meegle(["comment", "add", "--project-key", String(d.project), "--work-item-id", String(d.workItemId), "--content", String(d.text)]);
+    await addComment(e.data ?? {});
+  } catch (err) {
+    error = err.message;
+    log("send failed:", error);
+    status(T(`评论发不出去：${error}`, `Couldn't post the comment: ${error}`));
+  }
+  if (e.id) out({ type: "handled", event: e.id, ...(error ? { error } : {}) });
+}
+
+async function addComment(d) {
+  if (!d.project || !d.workItemId || !d.text) throw new Error(T("没有说评论到哪个工作项、写什么", "no work item or no text"));
+  const at = ["--project-key", String(d.project), "--work-item-id", String(d.workItemId)];
+  // Uploaded first, shown nowhere until a comment names them: images stand in the text, any other file is a comment's
+  // attachment, of which it takes one
+  let content = String(d.text);
+  const attached = [];
+  for (const f of await localFiles(d)) {
+    let r;
+    try {
+      r = await meegle(["attachment", "+upload", f.file, "--resource-type", f.image ? "14" : "13", ...at]);
+      if (!r.file_token || (f.image && !r.file_url)) throw new Error("no file token");
+    } catch (err) {
+      throw new Error(T(`${f.name} 传不上去：${err.message}`, `couldn't upload ${f.name}: ${err.message}`));
+    }
+    if (f.image) content += `\n\n![${f.name.replace(/[[\]]/g, "")}](${r.file_url})<!--${r.file_token} -->`;
+    else attached.push({ name: f.name, token: r.file_token });
+  }
+  const add = async (text, token) => {
+    const r = await meegle(["comment", "add", ...at, "--content", text, ...(token ? ["--file-token", token] : [])]);
     // Our own comment shouldn't come back as an event: mark it seen
     const id = String(r?.comment_id ?? r?.data?.comment_id ?? "");
     const s = state.items[String(d.workItemId)];
     if (id && s?.seen) s.seen.push(id);
-  } catch (err) {
-    log("comment add failed", err.message);
-    status(T(`评论发不出去：${err.message}`, `Couldn't post the comment: ${err.message}`));
+  };
+  await add(content, attached[0]?.token);
+  for (const f of attached.slice(1)) {
+    try {
+      await add(f.name, f.token);
+    } catch (err) {
+      throw new Error(T(`评论已经发出去了，但 ${f.name} 没发出去：${err.message}`, `the comment went out, but ${f.name} didn't: ${err.message}`));
+    }
   }
 }
 

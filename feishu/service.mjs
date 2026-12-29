@@ -7,7 +7,8 @@
 // Talks to Gerdr in JSON lines: stdin gets hello / settings / event, stdout sends status / event.
 
 import { createInterface } from "node:readline";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -367,13 +368,14 @@ async function api(method, apiPath, body) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await getTenantToken(attempt > 0);
     const url = `${domainInfo().base}/open-apis${apiPath}`;
+    const form = body instanceof FormData;
     const r = await fetch(url, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
-        ...(body !== undefined ? { "Content-Type": "application/json; charset=utf-8" } : {}),
+        ...(body !== undefined && !form ? { "Content-Type": "application/json; charset=utf-8" } : {}),
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: form ? body : body !== undefined ? JSON.stringify(body) : undefined,
     });
     const j = await r.json().catch(() => ({ code: -1, msg: `HTTP ${r.status}` }));
     if (j.code === 0) return j;
@@ -1009,20 +1011,61 @@ async function onFeishuEvent(body) {
         context,
         domain: settings.domain === "lark" ? "lark" : "feishu",
       },
-      reply: { kind: "feishu.send", data: replyData },
+      reply: { kind: "feishu.send", data: { ...replyData, takesFiles: true } },
     },
   });
 }
 
 // ---- Gerdr events → Feishu ----
 
-function buildSendPayload(text) {
+const IMAGE = /\.(png|jpe?g|gif|webp|bmp)$/i;
+const MAX_IMAGE = 10 << 20; // Feishu's limit for an image; a bigger one goes as a file
+
+// The files a sender hands over with the text (data.files: absolute paths of this computer), checked before anything goes
+// out: a file that isn't there leaves nothing posted. Reply addresses say `takesFiles`, so senders know they may.
+async function localFiles(d) {
+  const files = [];
+  for (const p of Array.isArray(d.files) ? d.files : []) {
+    const file = String(p).replace(/^~(?=[\\/])/, os.homedir());
+    const st = await stat(file).catch(() => null);
+    if (!st?.isFile()) throw new Error(T(`找不到文件 ${file}`, `no file ${file}`));
+    if (!st.size) throw new Error(T(`文件是空的：${file}`, `the file is empty: ${file}`));
+    files.push({ file, name: path.basename(file), size: st.size, image: IMAGE.test(file) && st.size <= MAX_IMAGE });
+  }
+  return files;
+}
+
+// The files on Feishu, shown nowhere yet: images to put under the text in the same message, the others a message each
+// (Feishu has no message with both text and a file)
+async function upload(files) {
+  const images = [];
+  const others = [];
+  for (const f of files) {
+    const form = new FormData();
+    if (f.image) form.set("image_type", "message");
+    else {
+      form.set("file_type", "stream");
+      form.set("file_name", f.name);
+    }
+    form.set(f.image ? "image" : "file", new Blob([await readFile(f.file)]), f.name);
+    try {
+      const j = await api("POST", f.image ? "/im/v1/images" : "/im/v1/files", form);
+      if (f.image) images.push(j.data.image_key);
+      else others.push({ name: f.name, key: j.data.file_key });
+    } catch (err) {
+      throw new Error(T(`${f.name} 传不上去：${err.message}`, `couldn't upload ${f.name}: ${err.message}`));
+    }
+  }
+  return { images, others };
+}
+
+function buildSendPayload(text, images = []) {
   // Post with `md` tag renders Markdown cleanly in Feishu / Lark (bold, code blocks, links, lists)
   return {
     msg_type: "post",
     content: JSON.stringify({
       zh_cn: {
-        content: [[{ tag: "md", text: String(text) }]],
+        content: [[{ tag: "md", text: String(text) }], ...images.map((image_key) => [{ tag: "img", image_key }])],
       },
     }),
   };
@@ -1037,7 +1080,19 @@ function buildTextPayload(text) {
 
 async function sendMessage(d) {
   const text = String(d.text);
-  const payloads = [buildSendPayload(text), buildTextPayload(text)];
+  const { images, others } = await upload(await localFiles(d));
+  // Plain text can't hold the images, so with some it is no way out
+  await post(d, images.length ? [buildSendPayload(text, images)] : [buildSendPayload(text), buildTextPayload(text)]);
+  for (const f of others) {
+    try {
+      await post(d, [{ msg_type: "file", content: JSON.stringify({ file_key: f.key }) }]);
+    } catch (err) {
+      throw new Error(T(`文字已经发出去了，但 ${f.name} 没发出去：${err.message}`, `the text went out, but ${f.name} didn't: ${err.message}`));
+    }
+  }
+}
+
+async function post(d, payloads) {
 
   // 1. Reply to a message / thread when reply_to is given
   if (d.reply_to) {
@@ -1076,8 +1131,22 @@ async function sendMessage(d) {
   throw lastErr;
 }
 
+// Every event gets its receipt ("receipts": true in addon.json): whoever sent it waits for it, and learns why when it
+// didn't go out, instead of taking it as sent the moment it was emitted.
 async function onGerdrEvent(e) {
   if (e.kind !== "feishu.send") return;
+  let error;
+  try {
+    await deliver(e);
+  } catch (err) {
+    error = err.message;
+    log("send failed:", error);
+    status(T(`发不出去：${error}`, `Couldn't send: ${error}`));
+  }
+  if (e.id) out({ type: "handled", event: e.id, ...(error ? { error } : {}) });
+}
+
+async function deliver(e) {
   const d = e.data ?? {};
   const reactTarget = d.message_id || d.reply_to;
   if (d.react && reactTarget) {
@@ -1090,16 +1159,8 @@ async function onGerdrEvent(e) {
       log("react failed, posting text:", err.message);
     }
   }
-  if ((!d.chat_id && !d.reply_to) || !d.text) {
-    log("feishu.send without chat_id / text, from", e.source);
-    return;
-  }
-  try {
-    await sendMessage(d);
-  } catch (err) {
-    log("send failed", err.message);
-    status(T(`发不出去：${err.message}`, `Couldn't send: ${err.message}`));
-  }
+  if ((!d.chat_id && !d.reply_to) || !d.text) throw new Error(T("没有说发到哪个对话、发什么", "no conversation or no text"));
+  await sendMessage(d);
 }
 
 // ---- Gerdr IPC ----

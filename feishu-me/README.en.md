@@ -58,6 +58,8 @@ ctx.events.reply(e, "Got it, I'll look later");   // as you, in the direct chat 
 
 The same as emitting a `feishu-me.send` event: `{ kind: "feishu-me.send", data: { chat_id, reply_to?, reply_in_thread?, text } }`; the add-on sends it with `lark-cli im +messages-send / +messages-reply --as user`.
 
+With images or files: `ctx.events.reply(e, "How the page looks", { files: ["/absolute/path/a.png"] })`. Images are in the same message as the text; Feishu can't put any other file (or an image over 10MB) with text, so each follows as its own message. Needs the `im:resource` scope; if one can't be read or uploaded, nothing is sent.
+
 To just react (Feishu emoji codes like `OK` / `THUMBSUP` / `DONE`):
 
 ```ts

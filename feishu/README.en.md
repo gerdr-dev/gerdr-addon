@@ -56,6 +56,8 @@ ctx.events.reply(e, "Got it, created task t9");   // a direct chat gets it direc
 
 The same as emitting a `feishu.send` event: `{ kind: "feishu.send", data: { chat_id, reply_to?, reply_in_thread?, text } }`. Replies render Markdown as Feishu rich text `md` by default (plain text if that fails).
 
+With images or files: `ctx.events.reply(e, "How the page looks", { files: ["/absolute/path/a.png"] })`. Images are in the same message as the text; Feishu can't put any other file (or an image over 10MB) with text, so each follows as its own message. Needs the `im:resource` scope; if one can't be read or uploaded, nothing is sent.
+
 To just react (e.g. `DONE` / `OK` / `THUMBSUP`, Feishu's emoji codes):
 
 ```ts

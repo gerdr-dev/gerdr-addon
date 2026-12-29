@@ -10,7 +10,7 @@ Turns what's new for you on Meegle into Gerdr events for whoever subscribes (the
 
 - An event's `key` is the work item (`myspace/12345678`); a to-do and its later comments share it, so whichever task took the first gets the rest.
 - Screenshots in comments and descriptions are downloaded to this computer, their paths put in the text and `data.files`, so agents can look at them.
-- A reply (`meegle.comment`) is posted as a comment on that work item, as you.
+- A reply (`meegle.comment`) is posted as a comment on that work item, as you. With `files` (absolute paths on this computer), images go in the comment's text and any other file as its attachment (a comment takes one; more get a comment each).
 - The first run only notes how things are; it doesn't send the whole backlog of to-dos at once.
 - A failed check (offline, rate-limited, the computer asleep) misses nothing: each check compares with the last **successful** one; an event that couldn't be sent isn't marked as sent and goes out next round with the same event id, which subscribers de-duplicate. Only a to-do that appears and disappears between two checks (assigned and taken back within 5 minutes) goes unseen.
 

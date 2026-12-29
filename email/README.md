@@ -55,7 +55,7 @@ gerdr event emit '{"source":"agent","kind":"email.send","data":{"from":"me@gmail
 ```
 
 `data` 的字段：`from`（从哪个邮箱发；只加了一个时可以不写，加了多个不写就用第一个）、`to`（必填，字符串或数组）、`cc`、`bcc`、`subject`、`text`、`html`（可选，有它就同时发 HTML 版）、
-`attachments`（本机文件路径，合计 25MB 以内）、`inReplyTo` / `references`（回复用）。
+`attachments`（本机文件路径，合计 25MB 以内；写成 `files` 也行）、`inReplyTo` / `references`（回复用）。
 发出去的邮件默认存一份进「已发送」（Gmail、iCloud 自己会存，不重复放）。
 
 发不出去时，插件状态（设置 → 扩展 → 已安装）显示原因；日志在 `~/.gerdr/logs/addons/email.log`。
