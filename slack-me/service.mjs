@@ -15,7 +15,7 @@
 
 import { createInterface } from "node:readline";
 import { execFile, spawn } from "node:child_process";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -525,7 +525,7 @@ async function onMessage(ev) {
       url: `${ws_.url}/archives/${ev.channel}/p${ev.ts.replace(".", "")}`,
       data: { channel: ev.channel, channelType: ck, place, user: ev.user, userName: who, ts: ev.ts, threadTs, text: raw, files, workspace: ws_.url, context, ...(mine ? { me: true } : self && { toSelf: true }) },
       // An answer goes out as you: subscribers that reply should mean to
-      reply: { kind: "slack-me.send", data: { channel: ev.channel, threadTs } },
+      reply: { kind: "slack-me.send", data: { channel: ev.channel, threadTs, takesFiles: true } },
     },
   });
 }
@@ -577,7 +577,7 @@ async function onReaction(ev) {
       text,
       url: `${ws_.url}/archives/${channel}/p${item.ts.replace(".", "")}`,
       data: { channel, channelType: ck, place, user: ev.user, userName: who, reaction: ev.reaction, ts: item.ts, threadTs: replyThread, text: msg?.text ?? "", workspace: ws_.url },
-      reply: { kind: "slack-me.send", data: { channel, threadTs: replyThread } },
+      reply: { kind: "slack-me.send", data: { channel, threadTs: replyThread, takesFiles: true } },
     },
   });
 }
@@ -663,6 +663,8 @@ async function download(ev) {
 
 // { kind: "slack-me.send", data: { channel, threadTs?, text } }: posted as you, by slackctl
 // { ..., data: { ..., text, footer } }: text ends with the footer as its last paragraph; drawn as small grey text instead
+// { ..., data: { ..., text, files: ["/abs/a.png"] } }: the files of this computer posted with the text, as one message
+// (events say so in their reply address: takesFiles, so a sender doesn't hand files to a source that would drop them)
 // { ..., data: { to, text } }: a conversation no event came from yet (a colleague an agent writes to first), named the
 // way people and agents have it — see target()
 // { ..., data: { channel, ts, react } }: an emoji reaction ("white_check_mark") on message ts instead, as you; the
@@ -711,6 +713,16 @@ async function deliver(e) {
   const channel = String(d.channel);
   const threadTs = d.threadTs ? String(d.threadTs) : undefined;
   const text = await mentions(String(d.text), channel, threadTs);
+  // Uploaded before the text is posted: a file that can't be read or uploaded leaves nothing in the conversation
+  let files = [];
+  if (Array.isArray(d.files) && d.files.length) {
+    try {
+      files = await uploadAll(d.files.map(String));
+    } catch (err) {
+      log("upload failed", err.message);
+      return { error: err.message };
+    }
+  }
   const args = ["message", "send", channel, slackMarks(text)];
   if (threadTs) args.push("--thread-ts", threadTs);
   if (ws_) args.unshift("--workspace", ws_.url);
@@ -720,20 +732,65 @@ async function deliver(e) {
   for (let attempt = 1; ; attempt++) {
     try {
       justSent.set(channel, Date.now());
-      const posted = (await postWithFooter(d, text)) || parseSent(await slackctl(args));
+      const posted = files.length ? await postFiles(files, channel, threadTs, text, since) : (await postWithFooter(d, text)) || parseSent(await slackctl(args));
       justSent.set(channel, Date.now());
-      return { data: where(channel, threadTs, posted?.ts) };
+      return { data: { ...where(channel, threadTs, posted?.ts), ...(files.length ? { files: files.length } : {}) } };
     } catch (err) {
       log(`send failed (attempt ${attempt})`, err.message);
       if (attempt >= 3) return { error: err.message };
       await new Promise((r) => setTimeout(r, attempt * 10_000));
-      const ts = await landed(channel, threadTs, since);
+      const ts = await landed(channel, threadTs, since, files[0]?.id);
       if (ts) {
         log("it went out after all");
-        return { data: where(channel, threadTs, ts) };
+        return { data: { ...where(channel, threadTs, ts), ...(files.length ? { files: files.length } : {}) } };
       }
     }
   }
+}
+
+// Files handed to Slack but shown nowhere yet: [{ id, title }]. Each is tried twice; repeating it posts nothing.
+async function uploadAll(paths) {
+  if (!ws_) throw new Error(T("还没连上 Slack", "not connected to Slack yet"));
+  const got = [];
+  for (const p of paths) {
+    const file = p.replace(/^~(?=\/)/, os.homedir());
+    const name = path.basename(file);
+    const st = await stat(file).catch(() => null);
+    if (!st?.isFile()) throw new Error(T(`找不到文件 ${file}`, `no file ${file}`));
+    if (!st.size) throw new Error(T(`文件是空的：${file}`, `the file is empty: ${file}`));
+    const body = await readFile(file);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const u = await api("files.getUploadURLExternal", { filename: name, length: String(body.length) });
+        const r = await fetch(u.upload_url, { method: "POST", body, signal: AbortSignal.timeout(60_000) });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        got.push({ id: u.file_id, title: name });
+        break;
+      } catch (err) {
+        if (attempt >= 2) throw new Error(T(`${name} 传不上去：${err.message}`, `couldn't upload ${name}: ${err.message}`));
+        log(`upload of ${name} failed (attempt ${attempt})`, err.message);
+      }
+    }
+  }
+  return got;
+}
+
+// The uploaded files and the text as one message: { ts } (Slack posts it a moment after it answers, and its answer
+// has no ts, so the conversation is looked at for it). The footer stays the text's last line here: this call takes
+// either a comment or blocks. slackctl's `file upload` posts one message per file, hence not through it.
+async function postFiles(files, channel, threadTs, text, since) {
+  await api("files.completeUploadExternal", {
+    files: JSON.stringify(files),
+    channel_id: channel,
+    initial_comment: slackMarks(text),
+    ...(threadTs ? { thread_ts: threadTs } : {}),
+  });
+  for (let i = 0; i < 5; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const ts = await landed(channel, threadTs, since, files[0].id);
+    if (ts) return { ts };
+  }
+  return {};
 }
 
 // slackctl message send prints the posted message as JSON: its ts, when it can be read
@@ -754,14 +811,15 @@ function where(channel, threadTs, ts) {
 }
 
 // The ts of a message of mine that reached the conversation since `since` (unix seconds), "" when none. Unsure
-// (couldn't ask) counts as none: a duplicate is better than a request that silently never arrives.
-async function landed(channel, threadTs, since) {
+// (couldn't ask) counts as none: a duplicate is better than a request that silently never arrives. file: the one with
+// this uploaded file.
+async function landed(channel, threadTs, since, file) {
   if (!ws_ || !me) return "";
   try {
     const j = threadTs
       ? await api("conversations.replies", { channel, ts: threadTs, oldest: String(since), limit: "50" })
       : await api("conversations.history", { channel, oldest: String(since), limit: "50" });
-    return (j.messages ?? []).find((m) => m.user === me && +m.ts >= since && m.ts !== threadTs)?.ts ?? "";
+    return (j.messages ?? []).find((m) => m.user === me && +m.ts >= since && m.ts !== threadTs && (!file || (m.files ?? []).some((f) => f.id === file)))?.ts ?? "";
   } catch (err) {
     log("send: couldn't check whether it went out", err.message);
     return "";
