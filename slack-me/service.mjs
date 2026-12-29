@@ -732,7 +732,7 @@ async function deliver(e) {
   for (let attempt = 1; ; attempt++) {
     try {
       justSent.set(channel, Date.now());
-      const posted = files.length ? await postFiles(files, channel, threadTs, text, since) : (await postWithFooter(d, text)) || parseSent(await slackctl(args));
+      const posted = files.length ? await postFiles(files, channel, threadTs, text, since, d.footer) : (await postWithFooter(d, text)) || parseSent(await slackctl(args));
       justSent.set(channel, Date.now());
       return { data: { ...where(channel, threadTs, posted?.ts), ...(files.length ? { files: files.length } : {}) } };
     } catch (err) {
@@ -776,15 +776,20 @@ async function uploadAll(paths) {
 }
 
 // The uploaded files and the text as one message: { ts } (Slack posts it a moment after it answers, and its answer
-// has no ts, so the conversation is looked at for it). The footer stays the text's last line here: this call takes
-// either a comment or blocks. slackctl's `file upload` posts one message per file, hence not through it.
-async function postFiles(files, channel, threadTs, text, since) {
-  await api("files.completeUploadExternal", {
-    files: JSON.stringify(files),
-    channel_id: channel,
-    initial_comment: slackMarks(text),
-    ...(threadTs ? { thread_ts: threadTs } : {}),
-  });
+// has no ts, so the conversation is looked at for it). With a footer the words go as blocks, as postWithFooter's: this
+// call takes either a comment or blocks. slackctl's `file upload` posts one message per file, hence not through it.
+async function postFiles(files, channel, threadTs, text, since, footer) {
+  const post = (words) =>
+    api("files.completeUploadExternal", { files: JSON.stringify(files), channel_id: channel, ...words, ...(threadTs ? { thread_ts: threadTs } : {}) });
+  const f = footerBlocks(text, footer);
+  try {
+    await post(f ? { blocks: JSON.stringify(f.blocks) } : { initial_comment: slackMarks(text) });
+  } catch (err) {
+    // As postWithFooter: only when Slack itself refused the blocks, since otherwise it may have gone out
+    if (!f || !/^files\.completeUploadExternal: (?!HTTP)/.test(err.message)) throw err;
+    log("posting files with a footer refused, sending it as text", err.message);
+    await post({ initial_comment: slackMarks(text) });
+  }
   for (let i = 0; i < 5; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     const ts = await landed(channel, threadTs, since, files[0].id);
@@ -826,19 +831,29 @@ async function landed(channel, threadTs, since, file) {
   }
 }
 
+// text as blocks, the footer that ends it as Slack's context line; undefined without one, or over a section's 3000 characters
+function footerBlocks(text, foot) {
+  const footer = String(foot ?? "").trim();
+  if (!footer || !text.endsWith(footer)) return undefined;
+  const body = slackMarks(text.slice(0, -footer.length).trimEnd());
+  if (!body || body.length > 3000) return undefined;
+  return {
+    body,
+    blocks: [
+      // expand: without it Slack folds a longer section behind "Show more"
+      { type: "section", expand: true, text: { type: "mrkdwn", text: body } },
+      { type: "context", elements: [{ type: "plain_text", text: footer }] },
+    ],
+  };
+}
+
 // The footer as Slack's context line (small, grey) under the message: { ts } once posted. False = not posted, the caller sends the text as
 // it is, the footer its last line: no footer, a text over a section block's 3000 characters, or Slack refused the
 // blocks. A request that failed without Slack's answer throws instead, since the message may have gone out.
 async function postWithFooter(d, text) {
-  const footer = String(d.footer ?? "").trim();
-  if (!footer || !ws_ || !text.endsWith(footer)) return false;
-  const body = slackMarks(text.slice(0, -footer.length).trimEnd());
-  if (!body || body.length > 3000) return false;
-  const blocks = [
-    // expand: without it Slack folds a longer section behind "Show more"
-    { type: "section", expand: true, text: { type: "mrkdwn", text: body } },
-    { type: "context", elements: [{ type: "plain_text", text: footer }] },
-  ];
+  const f = ws_ && footerBlocks(text, d.footer);
+  if (!f) return false;
+  const { body, blocks } = f;
   try {
     const j = await api("chat.postMessage", { channel: String(d.channel), text: body, blocks: JSON.stringify(blocks), ...(d.threadTs ? { thread_ts: String(d.threadTs) } : {}) });
     return { ts: j.ts };

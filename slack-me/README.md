@@ -72,7 +72,7 @@ ctx.events.reply(e, "收到，晚点看");   // 以你本人的身份贴回那�
 slackctl 发不了 block，所以这种直接调 `chat.postMessage`）；正文超过 3000 字符或 Slack 不收时，照常发文字，脚注是最后一行。
 
 带图片或文件：`ctx.events.reply(e, "页面效果", { files: ["/绝对/路径/a.png"] })`，本机的文件和文字发成同一条消息，一次可以几个；有一个读不了或传不上去就整条不发，回执里写原因。
-这时脚注是文字的最后一行。事件的回复地址里带 `takesFiles: true`，发送方据此知道这个来源收文件。
+事件的回复地址里带 `takesFiles: true`，发送方据此知道这个来源收文件。
 
 只想点个表情：`ctx.events.reply(e, "已批", { react: "white_check_mark", ts: e.data.ts })`，插件用 `slackctl message react add` 以你的身份在 `ts` 那条消息上加表情，不发文字；加不上才把文字照常发出去。
 
