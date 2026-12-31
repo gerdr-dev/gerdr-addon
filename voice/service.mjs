@@ -1,8 +1,9 @@
 // Recognition on this computer ("Recognize with" → This computer): TinyASR (github.com/dkaraush/tinyasr, Apache-2.0),
 // a ~37 MB model per language, run as WebAssembly — one file for every platform, nothing to compile or install.
 //
-// Why a service and not the page: the model is loaded once for every window, and a phone uses the computer's. Until
-// this recognizer is picked the process only waits: nothing is downloaded or loaded.
+// Why a service and not the page: the model is loaded once for every window, and a phone uses the computer's. It is
+// "onDemand" (addon.json): the page's first message starts it, and it leaves when this recognizer is no longer picked,
+// so nobody else has the process.
 //
 // The UI half sends {id, op: "check"} or {id, op: "recognize", pcm: base64 of 16 kHz mono 16-bit PCM, words: […]} and
 // gets {id, text} or {id, error}. The model runs in a worker thread (this same file), so a long clip doesn't hold up
@@ -53,7 +54,7 @@ function serve() {
   };
 
   /** Where a file is: the copy on disk when it's whole, else downloaded from the first source that gives the right bytes. */
-  async function fetched({ name, sha256, urls }) {
+  async function fetched({ name, sha256, urls }, onDownload) {
     const right = (b) => createHash("sha256").update(b).digest("hex") === sha256;
     const at = path.join(DATA, name);
     const kept = await readFile(at).catch(() => null);
@@ -61,6 +62,7 @@ function serve() {
     const failed = [];
     for (const url of urls) {
       try {
+        onDownload();
         const body = await download(url, name);
         const bytes = url.endsWith(".gz") ? gunzipSync(body) : body;
         if (!right(bytes)) throw new Error("checksum mismatch");
@@ -104,8 +106,9 @@ function serve() {
   }
 
   let lang = ""; // the language to recognize; "" while another recognizer is picked
-  let engine = null; // {lang, ready: Promise<Worker>, up, error}: the model of `lang`, being fetched or loaded
+  let engine = null; // {lang, ready: Promise<Worker>, known: Promise, up, error}: the model of `lang`, being fetched or loaded
   let progress = "";
+  let leaving; // the timer that ends the process
   const waiting = new Map(); // id → {done, fail} of what the worker was given
 
   /** The recognizer for the language picked now, started when there is none (or the last try failed). */
@@ -114,15 +117,19 @@ function serve() {
     stop();
     progress = "";
     const mine = { lang, up: false, error: "", worker: null };
+    // known: it's up, failed, or has to be downloaded first. Loading files already here is quick, worth waiting for
+    mine.known = new Promise((ok) => (mine.tell = ok));
     engine = mine;
     mine.ready = open(mine);
     mine.ready.then(
       () => {
         mine.up = true;
+        mine.tell();
         if (engine === mine) status(T("本机识别已就绪", "Recognition on this computer is ready"));
       },
       (e) => {
         mine.error = e.message;
+        mine.tell();
         console.error(e);
         if (engine === mine) status(e.message);
       },
@@ -132,7 +139,8 @@ function serve() {
 
   async function open(mine) {
     status(T("正在准备本机识别…", "Getting recognition on this computer ready…"));
-    const files = { wasm: await fetched(ENGINE), vad: await fetched(VAD), asr: await fetched(PACKS[mine.lang]) };
+    const get = (f) => fetched(f, mine.tell);
+    const files = { wasm: await get(ENGINE), vad: await get(VAD), asr: await get(PACKS[mine.lang]) };
     if (engine !== mine) throw new Error("superseded"); // another language or recognizer was picked meanwhile
     const worker = new Worker(new URL(import.meta.url), { workerData: { ...files, lang: mine.lang } });
     mine.worker = worker;
@@ -165,9 +173,10 @@ function serve() {
     if (!lang) throw new Error(T("设置里没有选本机识别", "Recognition on this computer isn't picked in the settings"));
     const failed = engine?.error; // say why the last try failed; this request starts the next
     const mine = start();
+    await mine.known;
     if (!mine.up) {
       // Don't hold a recording for a download: say how far it is
-      if (failed) throw new Error(failed);
+      if (failed || mine.error) throw new Error(failed || mine.error);
       throw new Error(T(`本机识别模型还没准备好${progress && `（${progress}）`}，稍后再试`, `The recognition model isn't ready yet${progress && ` (${progress})`}: try again shortly`));
     }
     if (op === "check") return "";
@@ -188,9 +197,11 @@ function serve() {
         const next = picked ? (PACKS[s.localLang] ? s.localLang : "zh-Hans") : "";
         if (next === lang && (lang || engine)) return;
         lang = next;
+        clearTimeout(leaving);
         if (lang) return void start();
         stop();
-        status(T("没有选本机识别，待命", "Idle: recognition on this computer isn't picked"));
+        // Not at once: a message right behind this line still gets its answer
+        leaving = setTimeout(() => process.exit(0), 1000);
       } else if (m.type === "message" && m.data?.id) {
         const { id } = m.data;
         answer(m.data).then(
@@ -256,10 +267,11 @@ async function recognizer(files) {
       const samples = new Uint8Array(floats.buffer);
       let text = run(samples, words.join(", "), 4);
       // The beam search can lose whole stretches of fast speech that the greedy one gets (tinyasr issue #91): when
-      // there's little text for the length, take the longer of the two
-      if (text.length < (n / 16000) * 2) {
+      // there's little text for the length, see what greedy gives, and take it when that is clearly more (it knows no
+      // hints). English takes some 12-15 letters a second, the others 4-5 characters: half of that is little
+      if (text.length < (n / 16000) * (lang === "en" ? 7 : 2)) {
         const greedy = run(samples, "", 1);
-        if (greedy.length > text.length) text = greedy;
+        if (greedy.length > text.length * 1.2) text = greedy;
       }
       parentPort.postMessage({ id, text });
     } catch (e) {

@@ -49,6 +49,9 @@
 //   ~/.gerdr/addons/band/addon.json   {"service": {"command": "wristkit", "args": ["gerdr"], "env": {"K": "V"}}}
 //   ~/.gerdr/addons/band/index.ts     (optional) the UI half, talks to the process through g.service
 //
+// With "service": {…, "onDemand": true} it isn't kept running: the first g.service.send starts it, and once it exits
+// (process.exit(0) when it has nothing more to do) it stays down until the next one. Gerdr never stops it for being quiet.
+//
 // command: a name on PATH (the login shell's, like agents get), an absolute path, or "./bin/x" relative to the add-on.
 // The process runs in the add-on's folder, with GERDR_ADDON (its id), GERDR_ADDON_DIR and GERDR_ADDON_DATA set and the
 // gerdr command on PATH. Keep files in GERDR_ADDON_DATA, not the add-on's folder: any change there counts as editing
@@ -71,6 +74,10 @@
 //                                                         settings, by key: pages the process serves on a port only it
 //                                                         knows. A status line without "links" keeps the last ones
 //     {"type":"message","data":…}                        to g.service.on("message") in every open window
+//     {"type":"handled","event":"<id>","error"?:"…","data"?:{…}}   only with "service": {…, "receipts": true}: how an
+//                                                         event you got went — delivered (data: where, e.g. a message
+//                                                         link) or not (error). Answer every event you get: whoever
+//                                                         sent it may be waiting (ctx.events.reply's wait)
 //     {"type":"answer","session":"…","reqId":"…","optionId":"…"}               approve / reject (an option's id)
 //     {"type":"answer","session":"…","reqId":"…","answers":{"<question id>":["label"]}}   answer the questions
 //     {"type":"answer","session":"…","reqId":"…","skip":true}                  don't answer a question
@@ -84,6 +91,11 @@
 //                                                         g.agents() lists them) narrows it. You forward to from. to:
 //                                                         http on 127.0.0.1 / localhost. A new line replaces the list;
 //                                                         [] or exiting ends the routing
+//     {"type":"models","providers":[{"id":"acme","name":"Acme","baseUrl":"https://…/v1","apiKey":"…","models":[{"id":"…"}]}]}
+//                                                         only with "service": {…, "models": true}: model providers
+//                                                         for Gerdr Agent, as in config.json's llm.providers. A new
+//                                                         line replaces them; [] = none (signed out). addon.json's
+//                                                         "agents" names agents on them (GUIDE.md)
 //     {"type":"scopes","scopes":[{"kind":"mail","key":"me@example.com/*","title":"me@example.com"}]}
 //                                                         the parts of what you emit a subscriber may take alone (one
 //                                                         mailbox of several): key patterns panels offer as choices
@@ -435,6 +447,8 @@ declare global {
      * gaps. Resolves true when it played to the end, false when stopped (signal, stop(), another play()); rejects when a
      * clip can't be played. Browsers only play sound started by a tap: from a message action's run() it works (Gerdr
      * prepares the player during the tap); started by nothing the user did, it may be refused.
+     * It takes turns with the videos and audio in the page: one the user starts stops this, and a play() given a signal
+     * pauses them (without one, a chime, it sounds over them).
      * opts.onClip(index): called as each clip starts sounding (0, 1, 2…), to follow along — highlight what is being said.
      */
     audio: {
@@ -597,7 +611,7 @@ declare global {
     /** This add-on's own service (addon.json, see the top of this file). Without one, status() is undefined and send rejects. */
     service: {
       status(): ServiceStatus | undefined;
-      /** Writes {"type":"message","data":data} to the process's stdin. Rejects when it isn't running. */
+      /** Writes {"type":"message","data":data} to the process's stdin. Rejects when it isn't running; an "onDemand" one is started. */
       send(data: unknown): Promise<void>;
       /** {"type":"message","data":…} the process wrote to stdout; fn gets data. */
       on(event: "message", fn: (data: any) => void): Dispose;
@@ -808,6 +822,10 @@ declare global {
   type ThemeVars = Partial<Record<ThemeToken, string | undefined>>;
 
   interface ComposerContext {
+    /**
+     * The conversation it sends to. Empty in a composer that has none yet (a panel page's DraftComposer: a to-do
+     * whose words start one): work on `text` and `send()` there, nothing that needs the conversation.
+     */
     sessionId: string;
     /** What is typed in the composer now. */
     readonly text: string;
@@ -973,8 +991,9 @@ declare global {
   }
 
   interface ServiceStatus {
-    /** exited: died, waiting to be restarted. stopped: the add-on is gone or switched off. */
-    state: "starting" | "running" | "exited" | "stopped";
+    /** exited: died, waiting to be restarted. idle: "onDemand", not running until the next send (error: how it
+     * crashed, if it did). stopped: the add-on is gone or switched off. */
+    state: "starting" | "running" | "exited" | "idle" | "stopped";
     pid?: number;
     /** The process's own status line ({"type":"status"}). */
     text?: string;
@@ -982,6 +1001,8 @@ declare global {
     links?: Record<string, string>;
     /** The API addresses it serves for agents now ({"type":"routes"}; needs "routes": true in its addon.json). */
     routes?: { from: string; to: string; agents?: string[] }[];
+    /** The model providers it brings ({"type":"models"}; needs "models": true in its addon.json), without keys. */
+    providers?: { id: string; name?: string; api?: string; baseUrl: string; models: { id: string; name?: string }[] }[];
     /** Key patterns of its events to pick from ({"type":"scopes"}). */
     scopes?: { kind?: string; key: string; title?: string }[];
     /** Why it isn't running: command not found, or how it last exited plus the end of its stderr. */
