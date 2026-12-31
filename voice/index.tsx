@@ -638,6 +638,17 @@ export default defineAddon({
       }).finally(() => localAsks.delete(id));
     }
     const localTranscribe = (pcm: Int16Array, words: string[]) => localAsk({ op: "recognize", pcm: encode(pcm), words });
+    // Its process runs only once something is sent to it ("onDemand"): picking it, or opening Gerdr with it picked,
+    // starts it, so the model is there before you talk. What it can't do yet is said when you press
+    let warmed = "";
+    const warm = () => {
+      const now = inputOn() && asrLocal() ? g.settings.get<string>("localLang") || "zh-Hans" : "";
+      if (now === warmed) return;
+      warmed = now;
+      if (now) localAsk({ op: "check" }).catch(() => {});
+    };
+    warm();
+    const offWarm = g.settings.onChange?.(warm);
 
     /**
      * Recognition by the piece: through /audio/transcriptions, or on this computer. Both take a clip, not a stream, so
@@ -908,7 +919,11 @@ export default defineAddon({
       // before (those were fixed while you talked), so this waits only for that one. Up to 10s: it used to be 2.5s,
       // and over the remote link a short recording's socket could still be opening then, so everything said was
       // dropped as "didn't catch that". The bubble says it's still recognizing meanwhile
-      await Promise.race([r.ended, new Promise((ok) => setTimeout(ok, 10_000))]);
+      // By the piece, on this computer: as long as a piece may take, since a slow one can need more than 10s for a long
+      // stretch
+      const byPiece = asrOa() || asrLocal();
+      const late = await Promise.race([r.ended.then(() => false), new Promise<boolean>((ok) => setTimeout(() => ok(true), asrLocal() ? 31_000 : 10_000))]);
+      if (late && byPiece) asrErr ||= T("等太久了", "it took too long");
       const heardIn = secsSince(t0);
       const tHeard = performance.now();
       if (fixModel) await Promise.race([Promise.all(segs.map((x) => x.job)), new Promise((ok) => setTimeout(ok, 5000))]);
@@ -930,7 +945,8 @@ export default defineAddon({
         }
         return note(asrErr || T("没听清，再说一次？", "Didn't catch that. Again?"), !!asrErr);
       }
-      sendTrace(deliver(text, session, to, edit));
+      // With a piece missing it stays in the composer: half of what you said isn't yours to have sent
+      sendTrace(deliver(text, session, to, edit || (byPiece && !!asrErr)));
       if (asrErr) note(T(`有一段没识别出来：${asrErr}`, `A part wasn't recognized: ${asrErr}`), true);
       else if (took && !st.note) note(took);
     }
@@ -2269,7 +2285,7 @@ export default defineAddon({
       clearInterval(halvesTimer);
       for (const h of halves) h.offs.forEach((f) => f());
       slashOffs.forEach((f) => f());
-      [offTurn, offWait, offPreview, offRead, offBar, offSettings, offLocal].forEach((f) => f());
+      [offTurn, offWait, offPreview, offRead, offBar, offSettings, offLocal, offWarm].forEach((f) => f?.());
       subs.clear();
     };
   },
