@@ -10,7 +10,7 @@
 // enough to need a second pass on release, which replaced what you saw — Doubao re-checks each sentence itself.
 // Or recognition through an OpenAI-compatible /audio/transcriptions (SiliconFlow, OpenAI, a local whisper…): it takes
 // whole files, so the recording is cut at each pause and each piece sent as it ends (piecesLive). Or on the computer
-// Gerdr runs on, offline (service.mjs), by the piece too.
+// Gerdr runs on, offline and streaming (service.mjs, localLive).
 //
 // Output: the speaker beside each message (g.messageAction) reads it, paragraph by paragraph, marking and jumping;
 // 🔊 by the composer reads the conversation's latest reply now (tap) or turns auto read on (hold, per device): each finished
@@ -596,6 +596,12 @@ export default defineAddon({
       };
     }
 
+    /** The words to listen for: the person's own list, then the conversation's. */
+    function hintWords(hints: string[]): string[] {
+      const words = (g.settings.get<string>("words") ?? "").split("\n").map((w) => w.trim()).filter(Boolean);
+      return [...new Set([...words, ...hints])].slice(0, 40);
+    }
+
     /** One piece of a recording to text, through /audio/transcriptions. */
     async function oaTranscribe(pcm: Int16Array, hints: string[]): Promise<string> {
       const c = oaConf();
@@ -623,21 +629,98 @@ export default defineAddon({
 
     // ---------- recognition on the computer Gerdr runs on (service.mjs) ----------
     // Its answers go to every open window: each takes its own by the id
-    const localAsks = new Map<string, (a: { text?: string; error?: string }) => void>();
+    type LocalAnswer = { error?: string; done?: string; hyp?: string; end?: boolean };
+    const localAsks = new Map<string, (a: LocalAnswer) => void>();
     const offLocal = g.service.on("message", (a) => localAsks.get(a?.id)?.(a));
-    function localAsk(ask: { op: "check" } | { op: "recognize"; pcm: string; words: string[] }): Promise<string> {
-      const id = `${Date.now()}-${Math.random()}`; // not crypto.randomUUID: gone on a page that isn't a secure context
-      return new Promise<string>((ok, no) => {
-        const timer = setTimeout(() => no(new Error(T("本机识别没有回应", "Recognition on this computer didn't answer"))), 30_000);
+    const localId = () => `${Date.now()}-${Math.random()}`; // not crypto.randomUUID: gone on a page that isn't a secure context
+    const noAnswer = () => new Error(T("本机识别没有回应", "Recognition on this computer didn't answer"));
+    /** Is the model there? Rejects with what's missing. */
+    function localCheck(): Promise<void> {
+      const id = localId();
+      return new Promise<void>((ok, no) => {
+        const timer = setTimeout(() => no(noAnswer()), 30_000);
         localAsks.set(id, (a) => {
           clearTimeout(timer);
           if (a.error) no(new Error(a.error));
-          else ok(a.text ?? "");
+          else ok();
         });
-        g.service.send({ id, ...ask }).catch(no);
+        g.service.send({ id, op: "check" }).catch(no);
       }).finally(() => localAsks.delete(id));
     }
-    const localTranscribe = (pcm: Int16Array, words: string[]) => localAsk({ op: "recognize", pcm: encode(pcm), words });
+    /** Streaming recognition on this computer: the sound goes out as it's recorded, the words come back as they're said. */
+    function localLive(r: Rec, hints: string[]): Live {
+      const id = localId();
+      const words = hintWords(hints);
+      let held: Int16Array[] = [];
+      let heldLen = 0;
+      let sending = false;
+      let first = true;
+      let ended = false;
+      let over = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const stop = () => {
+        over = true;
+        clearTimeout(timer);
+        localAsks.delete(id);
+      };
+      const lost = (e: unknown) => {
+        if (over) return;
+        mark("fail");
+        stop();
+        asrFail(e);
+        r.finish();
+      };
+      localAsks.set(id, (a) => {
+        if (a.error) return lost(new Error(a.error));
+        setLive(r, a.done ?? "", a.hyp ?? "");
+        if (!a.end) return;
+        stop();
+        r.finish();
+      });
+      // One message at a time: each is a request of its own and they could overtake each other. What's recorded
+      // meanwhile goes with the next, so a slow line gets fewer, bigger ones
+      const pump = async () => {
+        if (sending || over) return;
+        sending = true;
+        try {
+          while (!over && (heldLen >= 3200 || ended)) {
+            const pcm = new Int16Array(heldLen);
+            let at = 0;
+            for (const c of held) {
+              pcm.set(c, at);
+              at += c.length;
+            }
+            [held, heldLen] = [[], 0];
+            const end = ended;
+            const msg = { id, op: "audio", pcm: encode(pcm), end, ...(first ? { first, words } : {}) };
+            first = false;
+            if (end) timer = setTimeout(() => lost(noAnswer()), 30_000);
+            await g.service.send(msg);
+            if (end) break;
+          }
+        } catch (e) {
+          lost(e);
+        } finally {
+          sending = false;
+        }
+      };
+      return {
+        push: (pcm) => {
+          held.push(pcm);
+          heldLen += pcm.length;
+          pump();
+        },
+        end: () => {
+          ended = true;
+          pump();
+        },
+        close: () => {
+          if (over) return;
+          stop();
+          if (!first) g.service.send({ id, op: "close" }).catch(() => {});
+        },
+      };
+    }
     // Its process runs only once something is sent to it ("onDemand"): picking it, or opening Gerdr with it picked,
     // starts it, so the model is there before you talk. What it can't do yet is said when you press
     let warmed = "";
@@ -645,21 +728,20 @@ export default defineAddon({
       const now = inputOn() && asrLocal() ? g.settings.get<string>("localLang") || "zh-Hans" : "";
       if (now === warmed) return;
       warmed = now;
-      if (now) localAsk({ op: "check" }).catch(() => {});
+      if (now) localCheck().catch(() => {});
     };
     warm();
     const offWarm = g.settings.onChange?.(warm);
 
     /**
-     * Recognition by the piece: through /audio/transcriptions, or on this computer. Both take a clip, not a stream, so
-     * the recording is cut at each pause and each piece is sent as it ends: the words still come in while you talk, a
-     * pause behind, and every request stays small and quick. Pieces are out at the same time and are put back in order.
+     * Recognition by the piece, through /audio/transcriptions. It takes a clip, not a stream, so the recording is cut
+     * at each pause and each piece is sent as it ends: the words still come in while you talk, a pause behind, and
+     * every request stays small and quick. Pieces are out at the same time and are put back in order.
      */
     const RATE = 16000;
     const SPEECH_DB = -50; // louder than this is speech (the mic has noise suppression and gain control on)
-    function piecesLive(r: Rec, hints: string[], transcribe: (pcm: Int16Array, words: string[]) => Promise<string>): Live {
-      const words = (g.settings.get<string>("words") ?? "").split("\n").map((w) => w.trim()).filter(Boolean);
-      const prompt = [...new Set([...words, ...hints])].slice(0, 40);
+    function piecesLive(r: Rec, hints: string[]): Live {
+      const prompt = hintWords(hints);
       let cur: Int16Array[] = [];
       let len = 0; // samples in the piece being recorded
       let voiced = 0; // of those, loud enough to be speech
@@ -686,7 +768,7 @@ export default defineAddon({
         [cur, len, voiced, quiet] = [[], 0, 0, 0];
         const i = texts.push(null) - 1;
         mark(`piece${i}(${(all.length / RATE).toFixed(1)}s)`);
-        const job = transcribe(all, prompt).then(
+        const job = oaTranscribe(all, prompt).then(
           (t) => void (texts[i] = t),
           (e) => {
             texts[i] = "";
@@ -798,7 +880,7 @@ export default defineAddon({
         else if (asrLocal()) {
           // The mic doesn't wait for the answer: a bad one ends the recording
           const { since } = st;
-          localAsk({ op: "check" }).catch((e) => {
+          localCheck().catch((e) => {
             if (st.recording && st.since === since) stopRecording(true);
             noteFail(e);
           });
@@ -875,7 +957,7 @@ export default defineAddon({
     async function openLive(r: Rec, context: Promise<{ hints: string[]; dialog: string[] }>) {
       const { hints, dialog } = await context;
       mark("ctx");
-      const live = asrOa() ? piecesLive(r, hints, oaTranscribe) : asrLocal() ? piecesLive(r, hints, localTranscribe) : await doubaoLive(r, hints, dialog);
+      const live = asrOa() ? piecesLive(r, hints) : asrLocal() ? localLive(r, hints) : await doubaoLive(r, hints, dialog);
       if (rec !== r && !r.ending) return live.close(); // cancelled meanwhile
       r.live = live;
       for (const c of r.buf) live.push(c);
@@ -919,11 +1001,10 @@ export default defineAddon({
       // before (those were fixed while you talked), so this waits only for that one. Up to 10s: it used to be 2.5s,
       // and over the remote link a short recording's socket could still be opening then, so everything said was
       // dropped as "didn't catch that". The bubble says it's still recognizing meanwhile
-      // By the piece, on this computer: as long as a piece may take, since a slow one can need more than 10s for a long
-      // stretch
-      const byPiece = asrOa() || asrLocal();
+      // On this computer: longer, since a slow one can be behind by more than 10s
+      const tells = asrOa() || asrLocal(); // these say so when a part is missing
       const late = await Promise.race([r.ended.then(() => false), new Promise<boolean>((ok) => setTimeout(() => ok(true), asrLocal() ? 31_000 : 10_000))]);
-      if (late && byPiece) asrErr ||= T("等太久了", "it took too long");
+      if (late && tells) asrErr ||= T("等太久了", "it took too long");
       const heardIn = secsSince(t0);
       const tHeard = performance.now();
       if (fixModel) await Promise.race([Promise.all(segs.map((x) => x.job)), new Promise((ok) => setTimeout(ok, 5000))]);
@@ -946,7 +1027,7 @@ export default defineAddon({
         return note(asrErr || T("没听清，再说一次？", "Didn't catch that. Again?"), !!asrErr);
       }
       // With a piece missing it stays in the composer: half of what you said isn't yours to have sent
-      sendTrace(deliver(text, session, to, edit || (byPiece && !!asrErr)));
+      sendTrace(deliver(text, session, to, edit || (tells && !!asrErr)));
       if (asrErr) note(T(`有一段没识别出来：${asrErr}`, `A part wasn't recognized: ${asrErr}`), true);
       else if (took && !st.note) note(took);
     }

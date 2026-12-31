@@ -5,9 +5,10 @@
 // "onDemand" (addon.json): the page's first message starts it, and it leaves when this recognizer is no longer picked,
 // so nobody else has the process.
 //
-// The UI half sends {id, op: "check"} or {id, op: "recognize", pcm: base64 of 16 kHz mono 16-bit PCM, words: […]} and
-// gets {id, text} or {id, error}. The model runs in a worker thread (this same file), so a long clip doesn't hold up
-// Gerdr's lines on stdin.
+// The UI half sends {id, op: "check"} and gets {id} or {id, error}. A recording is a run of {id, op: "audio", pcm: base64
+// of 16 kHz mono 16-bit PCM}, the first with first: true and words: […] (hints), the last with end: true (or
+// {id, op: "close"} to drop it); {id, done, hyp} come back as it's recognized (hyp may still change), the last with
+// end: true. The model runs in a worker thread (this same file), so it doesn't hold up Gerdr's lines on stdin.
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -109,7 +110,7 @@ function serve() {
   let engine = null; // {lang, ready: Promise<Worker>, known: Promise, up, error}: the model of `lang`, being fetched or loaded
   let progress = "";
   let leaving; // the timer that ends the process
-  const waiting = new Map(); // id → {done, fail} of what the worker was given
+  const live = new Set(); // ids of the recordings the worker has
 
   /** The recognizer for the language picked now, started when there is none (or the last try failed). */
   function start() {
@@ -148,16 +149,15 @@ function serve() {
       const lost = (e) => {
         no(e);
         mine.error = e.message; // the next request starts another
-        if (engine === mine) for (const [id, w] of waiting) waiting.delete(id), w.fail(e);
+        if (engine === mine) dropAll(e);
       };
       worker.on("error", lost);
       worker.on("exit", () => lost(new Error("recognizer stopped")));
       worker.on("message", (m) => {
         if (m.ready) return ok();
-        const w = waiting.get(m.id);
-        waiting.delete(m.id);
-        if (m.error) w?.fail(new Error(m.error));
-        else w?.done(m.text);
+        if (!live.has(m.id)) return; // closed meanwhile
+        if (m.error || m.end) live.delete(m.id);
+        out({ type: "message", data: m });
       });
     });
     return worker;
@@ -166,10 +166,19 @@ function serve() {
   function stop() {
     engine?.worker?.terminate();
     engine = null;
-    for (const [id, w] of waiting) waiting.delete(id), w.fail(new Error("recognizer stopped"));
+    dropAll(new Error("recognizer stopped"));
   }
 
-  async function answer({ id, op, pcm, words }) {
+  function dropAll(e) {
+    for (const id of live) out({ type: "message", data: { id, error: e.message } });
+    live.clear();
+  }
+
+  async function answer({ id, op, pcm, words, first, end }) {
+    if (op === "close") {
+      if (live.delete(id)) engine?.worker?.postMessage({ id, close: true });
+      return;
+    }
     if (!lang) throw new Error(T("设置里没有选本机识别", "Recognition on this computer isn't picked in the settings"));
     const failed = engine?.error; // say why the last try failed; this request starts the next
     const mine = start();
@@ -179,12 +188,10 @@ function serve() {
       if (failed || mine.error) throw new Error(failed || mine.error);
       throw new Error(T(`本机识别模型还没准备好${progress && `（${progress}）`}，稍后再试`, `The recognition model isn't ready yet${progress && ` (${progress})`}: try again shortly`));
     }
-    if (op === "check") return "";
-    const worker = await mine.ready;
-    return new Promise((done, fail) => {
-      waiting.set(id, { done, fail });
-      worker.postMessage({ id, pcm: Buffer.from(pcm, "base64"), words });
-    });
+    if (op === "check") return out({ type: "message", data: { id } });
+    if (first) live.add(id);
+    else if (!live.has(id)) throw new Error(T("本机识别中途重启了", "Recognition on this computer restarted")); // or closed: nobody listens
+    mine.worker.postMessage({ id, pcm: Buffer.from(pcm, "base64"), words, end });
   }
 
   createInterface({ input: process.stdin })
@@ -204,10 +211,7 @@ function serve() {
         leaving = setTimeout(() => process.exit(0), 1000);
       } else if (m.type === "message" && m.data?.id) {
         const { id } = m.data;
-        answer(m.data).then(
-          (text) => out({ type: "message", data: { id, text } }),
-          (e) => out({ type: "message", data: { id, error: e.message } }),
-        );
+        answer(m.data).catch((e) => out({ type: "message", data: { id, error: e.message } }));
       }
     })
     .on("close", () => process.exit(0)); // Gerdr closes stdin to stop us
@@ -241,42 +245,88 @@ async function recognizer(files) {
   const models = lent(asr, (a, an) => lent(vad, (v, vn) => x.tinyasr_load(a, an, v, vn, err, ERR)));
   if (!models) throw new Error(read(err));
 
-  const run = (samples, words, beam) => {
-    const f = lent(cstr(lang), (l) => x.tinyasr_file_new(models, l, beam, err, ERR));
-    if (!f) throw new Error(read(err));
-    try {
-      if (words) lent(cstr(words), (w) => x.tinyasr_file_set_context(f, w, 0, 0, 0));
-      lent(samples, (p, n) => x.tinyasr_file_push(f, p, n / 4));
-      x.tinyasr_file_finish(f);
-      let text = "";
-      for (let p; (p = x.tinyasr_file_next(f)); ) {
-        for (const w of JSON.parse(read(p))) text += (w.join ? "" : " ") + w.text;
-      }
-      return text.trim();
-    } finally {
-      x.tinyasr_file_free(f);
-    }
-  };
+  // Beam search is what uses the hints, but it can lose whole stretches of fast speech (tinyasr issue #91). Measured:
+  // Chinese gets names right only with it and lost nothing; English lost sentences, and is as good without
+  const BEAM = lang === "en" ? 1 : 4;
+  const sessions = new Map(); // id → {s, done, hyp, pcm: […], at}
 
-  parentPort.on("message", ({ id, pcm, words = [] }) => {
+  const wordsOf = (ws) => (ws ?? []).map((w) => (w.join ? "" : " ") + w.text).join("");
+  /** No space at the start, nor between Chinese sentences (Korean has its own). */
+  const tidy = (t) => t.trimStart().replace(/(?<=[\u3000-\u9fff\uff00-\uffef]) +(?=[\u3000-\u9fff])/g, "");
+
+  /** Takes the session's events; whether the text changed. */
+  function hear(o, events) {
+    if (!events) return false;
+    const was = o.done + o.hyp;
+    let { done, hyp } = o;
+    let settled = false;
+    for (const e of JSON.parse(events)) {
+      if (e.type === "partial") hyp = wordsOf(e.open) + wordsOf(e.tail);
+      else if (e.type === "commit") [done, hyp, settled] = [done + wordsOf(e.words), "", true];
+    }
+    // Settling can lose most of what was on screen (the same issue): then what was there stands
+    if (settled && was.length - o.done.length > 20 && (done + hyp).length - o.done.length < (was.length - o.done.length) * 0.6) [done, hyp] = [was, ""];
+    [o.done, o.hyp] = [done, hyp];
+    return done + hyp !== was || settled;
+  }
+
+  function open(id, words) {
+    for (const [k, o] of sessions) if (Date.now() - o.at > 60_000) close(k); // its window went away
+    const s = lent(cstr(lang), (l) => x.tinyasr_session_new(models, l, 0, BEAM, 0, err, ERR));
+    if (!s) throw new Error(read(err));
+    if (words?.length) lent(cstr(words.join(", ")), (w) => x.tinyasr_session_set_context(s, w, 0, 0, 0));
+    sessions.set(id, { s, done: "", hyp: "", pcm: [], at: Date.now() });
+  }
+  function close(id) {
+    const o = sessions.get(id);
+    if (o) x.tinyasr_session_free(o.s);
+    sessions.delete(id);
+  }
+
+  /** What has come in since the last time, at once: a slow computer catches up instead of falling behind. */
+  function work(id) {
+    const o = sessions.get(id);
+    if (!o) return;
     try {
+      const pcm = Buffer.concat(o.pcm);
+      o.pcm = [];
+      o.queued = false;
       const n = pcm.length >> 1;
-      const ints = new DataView(pcm.buffer, pcm.byteOffset, n * 2);
-      const floats = new Float32Array(n);
-      for (let i = 0; i < n; i++) floats[i] = ints.getInt16(i * 2, true) / 0x8000;
-      const samples = new Uint8Array(floats.buffer);
-      let text = run(samples, words.join(", "), 4);
-      // The beam search can lose whole stretches of fast speech that the greedy one gets (tinyasr issue #91): when
-      // there's little text for the length, see what greedy gives, and take it when that is clearly more (it knows no
-      // hints). English takes some 12-15 letters a second, the others 4-5 characters: half of that is little
-      if (text.length < (n / 16000) * (lang === "en" ? 7 : 2)) {
-        const greedy = run(samples, "", 1);
-        if (greedy.length > text.length * 1.2) text = greedy;
+      let changed = false;
+      if (n) {
+        const floats = new Float32Array(n);
+        for (let i = 0; i < n; i++) floats[i] = pcm.readInt16LE(i * 2) / 0x8000;
+        changed = lent(new Uint8Array(floats.buffer), (p) => hear(o, str(x.tinyasr_session_push(o.s, p, n))));
       }
-      parentPort.postMessage({ id, text });
+      if (o.end) {
+        hear(o, str(x.tinyasr_session_finish(o.s)));
+        // "..." is its mark for a sentence cut off, not something said
+        parentPort.postMessage({ id, done: tidy(o.done + o.hyp).replace(/(\.{3}|…)\s*$/, ""), hyp: "", end: true });
+        close(id);
+      } else if (changed) {
+        const done = tidy(o.done);
+        parentPort.postMessage({ id, done, hyp: tidy(o.done + o.hyp).slice(done.length) });
+      }
     } catch (e) {
+      close(id);
       parentPort.postMessage({ id, error: e.message });
     }
+  }
+  const str = (p) => (p ? read(p) : "");
+
+  parentPort.on("message", ({ id, pcm, words, end, close: drop }) => {
+    if (drop) return close(id);
+    try {
+      if (!sessions.has(id)) open(id, words);
+    } catch (e) {
+      return parentPort.postMessage({ id, error: e.message });
+    }
+    const o = sessions.get(id);
+    o.at = Date.now();
+    if (pcm.length) o.pcm.push(pcm);
+    o.end ||= end;
+    if (!o.queued) setImmediate(work, id); // after the messages already here
+    o.queued = true;
   });
   parentPort.postMessage({ ready: true });
 }
