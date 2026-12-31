@@ -1,9 +1,15 @@
 {
   "name": "语音",
-  "version": "0.7.8",
-  "description": "按住 🎤（电脑上按住右 Option / 右 Alt）说话（豆包，或硅基流动 / OpenAI 兼容接口识别，边说边进输入框），文字进输入框；点喇叭听回复（豆包、小米 MiMo、Azure、硅基流动 / OpenAI 兼容任选），长按输入框旁的 🔊 打开自动朗读：agent 做完就念，几个并行时排队、不重复。输入和朗读各有开关。",
+  "version": "0.8.0",
+  "description": "按住 🎤（电脑上按住右 Option / 右 Alt）说话（豆包、硅基流动 / OpenAI 兼容接口，或本机离线识别，边说边进输入框），文字进输入框；点喇叭听回复（豆包、小米 MiMo、Azure、硅基流动 / OpenAI 兼容任选），长按输入框旁的 🔊 打开自动朗读：agent 做完就念，几个并行时排队、不重复。输入和朗读各有开关。",
   "icon": "icon.svg",
   "screenshots": [],
+  "service": {
+    "command": "node",
+    "args": [
+      "service.mjs"
+    ]
+  },
   "settings": [
     {
       "key": "enableInput",
@@ -33,9 +39,46 @@
         {
           "value": "openai",
           "label": "硅基流动 / OpenAI 兼容"
+        },
+        {
+          "value": "local",
+          "label": "本机（TinyASR，离线）"
         }
       ],
-      "description": "豆包是流式识别，字随说随出；硅基流动等 OpenAI 兼容接口收整段音频，说话时每停顿一下就把那段送去识别，字晚一个停顿出来。"
+      "description": "豆包是流式识别，字随说随出；硅基流动等 OpenAI 兼容接口收整段音频，说话时每停顿一下就把那段送去识别，字晚一个停顿出来；本机识别也是停顿一下出一段，在你的电脑上认，不发给任何云服务。"
+    },
+    {
+      "key": "localLang",
+      "title": "说的语言",
+      "type": "select",
+      "default": "zh-Hans",
+      "options": [
+        {
+          "value": "zh-Hans",
+          "label": "普通话（简体）"
+        },
+        {
+          "value": "zh-Hant",
+          "label": "普通话（繁体）"
+        },
+        {
+          "value": "yue",
+          "label": "粤语"
+        },
+        {
+          "value": "en",
+          "label": "英语"
+        },
+        {
+          "value": "ja",
+          "label": "日语"
+        },
+        {
+          "value": "ko",
+          "label": "韩语"
+        }
+      ],
+      "description": "每种语言一个模型，选中后自动下载（约 37 MB），之后断网也能用。一次只认一种语言，中文里夹的常见英文词能认出来，不如云端准。"
     },
     {
       "key": "doubaoKey",
@@ -519,7 +562,7 @@
   "i18n": {
     "en": {
       "name": "Voice",
-      "description": "Hold 🎤 (or right Option / right Alt on a computer) to talk (recognized by Doubao, or SiliconFlow / any OpenAI-compatible API; words go into the composer as you speak). Tap a speaker to hear a reply (Doubao, Xiaomi MiMo, Azure, or SiliconFlow / OpenAI-compatible); hold the one by the composer for auto read: replies are read as agents finish, queued, each once. Input and reading each have a switch.",
+      "description": "Hold 🎤 (or right Option / right Alt on a computer) to talk (recognized by Doubao, SiliconFlow / any OpenAI-compatible API, or offline on this computer; words go into the composer as you speak). Tap a speaker to hear a reply (Doubao, Xiaomi MiMo, Azure, or SiliconFlow / OpenAI-compatible); hold the one by the composer for auto read: replies are read as agents finish, queued, each once. Input and reading each have a switch.",
       "settings": {
         "azureKey": {
           "description": "KEY 1 or KEY 2 on the \"Keys and Endpoint\" page of your Speech resource. Used to read aloud when Azure is picked."
@@ -667,9 +710,22 @@
           "title": "Recognize with",
           "options": {
             "doubao": "Doubao (Volcengine)",
-            "openai": "SiliconFlow / OpenAI-compatible"
+            "openai": "SiliconFlow / OpenAI-compatible",
+            "local": "This computer (TinyASR, offline)"
           },
-          "description": "Doubao streams: words show as you say them. SiliconFlow and other OpenAI-compatible APIs take whole clips: each stretch is sent at your next pause, so words show a pause later."
+          "description": "Doubao streams: words show as you say them. SiliconFlow and other OpenAI-compatible APIs take whole clips: each stretch is sent at your next pause, so words show a pause later. This computer works by the pause too, and sends the recording to no cloud service."
+        },
+        "localLang": {
+          "title": "Language you speak",
+          "options": {
+            "zh-Hans": "Mandarin (Simplified)",
+            "zh-Hant": "Mandarin (Traditional)",
+            "yue": "Cantonese",
+            "en": "English",
+            "ja": "Japanese",
+            "ko": "Korean"
+          },
+          "description": "One model per language, downloaded when picked (about 37 MB); works offline from then on. It hears one language at a time: common English words inside Chinese come through, less accurately than in the cloud."
         },
         "oaPreset": {
           "title": "Service",

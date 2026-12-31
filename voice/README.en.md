@@ -4,7 +4,7 @@ Talk to agents on your phone and hear what they did. The settings have a switch 
 
 ## Voice input
 
-**Hold** the 🎤 right of 📎 (or "Hold to talk" in the middle of the input box) and speak; a bubble above the input box shows the waveform and how long you've recorded, and your words go into the input box as you speak. Doubao re-checks each sentence once you finish it and fixes words in place, so what you see is what will be sent. With SiliconFlow / OpenAI-compatible recognition, text comes a chunk at each pause.
+**Hold** the 🎤 right of 📎 (or "Hold to talk" in the middle of the input box) and speak; a bubble above the input box shows the waveform and how long you've recorded, and your words go into the input box as you speak. Doubao re-checks each sentence once you finish it and fixes words in place, so what you see is what will be sent. With SiliconFlow / OpenAI-compatible recognition or on this computer, text comes a chunk at each pause.
 
 - **Release**: "Hold to talk" in the middle sends it right away; 🎤 leaves it in the input box to read and edit before sending.
 - **Slide up** and release: cancel this take.
@@ -32,10 +32,13 @@ When the App goes to the background or the screen locks, the system pauses the p
 
 ## Recognition
 
-Pick one under "Recognize with" in the settings:
+Pick one of three under "Recognize with" in the settings:
 
 - **Doubao (default)**: streaming, words appear as you speak; see below.
 - **SiliconFlow / OpenAI-compatible**: any service with OpenAI's `/audio/transcriptions` API. SiliconFlow defaults to `FunAudioLLM/SenseVoiceSmall`, free, just fill in an API key; OpenAI defaults to `gpt-4o-mini-transcribe`; "Other" connects Groq, a local whisper server and the like: fill in the API address (a local server needing no key can leave it empty). These APIs take whole clips only, so each pause in your speech (about 0.6 s) sends that chunk to be recognized, and text comes a pause later than with Doubao; a long stretch without pausing is cut every 25 seconds too. OpenAI and "Other" also get "My words" and the conversation's English words as a prompt; SiliconFlow's API takes no prompt.
+- **This computer (TinyASR, offline)**: no key, no cost; the recording is recognized on the computer Gerdr runs on and goes to no cloud service (with a "Correction model" on, the recognized text still goes to that model). Picking it downloads the model of the language you choose (about 37 MB, from Hugging Face or a mirror when that can't be reached, checked by hash); the line under the add-on's name shows how far it is, and from then on it works offline. Talking on the phone uses the computer's model too. Like SiliconFlow, text comes at each pause; "My words" and the conversation's English words are used as hints. It hears one language at a time (Mandarin, Cantonese, English, Japanese, Korean) and is less accurate than Doubao with mixed languages, strong accents or noise: when accuracy matters most, use Doubao. Reading aloud is unaffected and keeps the service picked under "Read with".
+
+The model is Telegram's [TinyASR](https://github.com/dkaraush/tinyasr) (Apache-2.0), run as WebAssembly in the add-on's background process, the same on every platform; while this recognizer isn't picked that process only waits, with nothing downloaded or loaded. Models are kept in `~/.gerdr/addon-data/voice`; delete them and they are downloaded again.
 
 **Doubao (Volcengine)** uses the streaming speech recognition model 2.0: in China, about ¥1 an hour; it recognizes with this conversation (the agent's last reply, the conversation's title) as context, and re-checks each finished sentence with the non-streaming model. In the Volcengine console → Doubao Speech → Speech recognition, enable "Streaming speech recognition" (not recorded-file recognition) and fill in the API key (old console: Access Token + App ID).
 
