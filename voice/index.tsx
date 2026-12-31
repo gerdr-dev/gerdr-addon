@@ -9,7 +9,8 @@
 // "send on release" on: a per-device switch, since on a phone sending is the point and on a computer it isn't). Azure recognition was here too and was dropped: its streaming text was rough
 // enough to need a second pass on release, which replaced what you saw — Doubao re-checks each sentence itself.
 // Or recognition through an OpenAI-compatible /audio/transcriptions (SiliconFlow, OpenAI, a local whisper…): it takes
-// whole files, so the recording is cut at each pause and each piece sent as it ends (oaLive).
+// whole files, so the recording is cut at each pause and each piece sent as it ends (piecesLive). Or on the computer
+// Gerdr runs on, offline (service.mjs), by the piece too.
 //
 // Output: the speaker beside each message (g.messageAction) reads it, paragraph by paragraph, marking and jumping;
 // 🔊 by the composer reads the conversation's latest reply now (tap) or turns auto read on (hold, per device): each finished
@@ -134,6 +135,14 @@ function paraPieces(text: string): Piece[] {
     flush();
   }
   return out;
+}
+
+/** 16-bit PCM as base64, a stretch at a time: fromCharCode takes only so many arguments. */
+function encode(pcm: Int16Array): string {
+  const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
 function decode(b64: string, type: string): Blob {
@@ -308,6 +317,7 @@ export default defineAddon({
       custom: { name: T("语音服务", "Speech service"), base: "", asr: "whisper-1", tts: "tts-1", voice: "alloy", prompt: true },
     };
     const asrOa = () => g.settings.get<string>("asrProvider") === "openai";
+    const asrLocal = () => g.settings.get<string>("asrProvider") === "local";
     /** The picked preset with what's set over it; throws, saying what to fill in, when it can't be used yet. */
     const oaConf = () => {
       const id = g.settings.get<string>("oaPreset") || "siliconflow";
@@ -611,14 +621,32 @@ export default defineAddon({
       return text.replace(/<\|[^|]*\|>/g, "").trim(); // SenseVoice's language / emotion tags, should any come through
     }
 
+    // ---------- recognition on the computer Gerdr runs on (service.mjs) ----------
+    // Its answers go to every open window: each takes its own by the id
+    const localAsks = new Map<string, (a: { text?: string; error?: string }) => void>();
+    const offLocal = g.service.on("message", (a) => localAsks.get(a?.id)?.(a));
+    function localAsk(ask: { op: "check" } | { op: "recognize"; pcm: string; words: string[] }): Promise<string> {
+      const id = `${Date.now()}-${Math.random()}`; // not crypto.randomUUID: gone on a page that isn't a secure context
+      return new Promise<string>((ok, no) => {
+        const timer = setTimeout(() => no(new Error(T("本机识别没有回应", "Recognition on this computer didn't answer"))), 30_000);
+        localAsks.set(id, (a) => {
+          clearTimeout(timer);
+          if (a.error) no(new Error(a.error));
+          else ok(a.text ?? "");
+        });
+        g.service.send({ id, ...ask }).catch(no);
+      }).finally(() => localAsks.delete(id));
+    }
+    const localTranscribe = (pcm: Int16Array, words: string[]) => localAsk({ op: "recognize", pcm: encode(pcm), words });
+
     /**
-     * Recognition through /audio/transcriptions. It takes a file, not a stream, so the recording is cut at each pause
-     * and each piece is sent as it ends: the words still come in while you talk, a pause behind, and every request
-     * stays small and quick. Pieces are out at the same time and are put back in order.
+     * Recognition by the piece: through /audio/transcriptions, or on this computer. Both take a clip, not a stream, so
+     * the recording is cut at each pause and each piece is sent as it ends: the words still come in while you talk, a
+     * pause behind, and every request stays small and quick. Pieces are out at the same time and are put back in order.
      */
     const RATE = 16000;
     const SPEECH_DB = -50; // louder than this is speech (the mic has noise suppression and gain control on)
-    function oaLive(r: Rec, hints: string[]): Live {
+    function piecesLive(r: Rec, hints: string[], transcribe: (pcm: Int16Array, words: string[]) => Promise<string>): Live {
       const words = (g.settings.get<string>("words") ?? "").split("\n").map((w) => w.trim()).filter(Boolean);
       const prompt = [...new Set([...words, ...hints])].slice(0, 40);
       let cur: Int16Array[] = [];
@@ -647,7 +675,7 @@ export default defineAddon({
         [cur, len, voiced, quiet] = [[], 0, 0, 0];
         const i = texts.push(null) - 1;
         mark(`piece${i}(${(all.length / RATE).toFixed(1)}s)`);
-        const job = oaTranscribe(all, prompt).then(
+        const job = transcribe(all, prompt).then(
           (t) => void (texts[i] = t),
           (e) => {
             texts[i] = "";
@@ -754,9 +782,16 @@ export default defineAddon({
       const context = recognizerContext(sid);
       context.catch(() => {});
       try {
-        // a missing key says so now, not after you've talked
+        // a missing key, or a model still downloading, says so now, not after you've talked
         if (asrOa()) oaConf();
-        else if (!g.settings.get<string>("doubaoKey")?.trim()) throw new Error(T(`先在 ${where} 里填豆包的 Key`, `Set the Doubao key in ${where}`));
+        else if (asrLocal()) {
+          // The mic doesn't wait for the answer: a bad one ends the recording
+          const { since } = st;
+          localAsk({ op: "check" }).catch((e) => {
+            if (st.recording && st.since === since) stopRecording(true);
+            noteFail(e);
+          });
+        } else if (!g.settings.get<string>("doubaoKey")?.trim()) throw new Error(T(`先在 ${where} 里填豆包的 Key`, `Set the Doubao key in ${where}`));
         // A page that isn't a secure context has no navigator.mediaDevices at all (the desktop App before it treated
         // http://gerdr as secure, Gerdr opened over plain http on the LAN): say why, not "Cannot read properties…"
         if (!navigator.mediaDevices?.getUserMedia)
@@ -829,7 +864,7 @@ export default defineAddon({
     async function openLive(r: Rec, context: Promise<{ hints: string[]; dialog: string[] }>) {
       const { hints, dialog } = await context;
       mark("ctx");
-      const live = asrOa() ? oaLive(r, hints) : await doubaoLive(r, hints, dialog);
+      const live = asrOa() ? piecesLive(r, hints, oaTranscribe) : asrLocal() ? piecesLive(r, hints, localTranscribe) : await doubaoLive(r, hints, dialog);
       if (rec !== r && !r.ending) return live.close(); // cancelled meanwhile
       r.live = live;
       for (const c of r.buf) live.push(c);
@@ -2168,7 +2203,8 @@ export default defineAddon({
       // A key used by both halves is shown once: in the input half when recognition uses it, else in the reading half
       const listening = values.enableInput !== false;
       const oaInInput = listening && values.asrProvider === "openai";
-      const doubaoInInput = listening && values.asrProvider !== "openai";
+      const localInInput = listening && values.asrProvider === "local";
+      const doubaoInInput = listening && !oaInInput && !localInInput;
       const oaConn = ["oaPreset", "oaKey", "oaBaseURL"];
       const oaVoiceFields =
         values.oaPreset === "openai" || values.oaPreset === "custom" ? ["oaVoice"] : ["sfVoice", ...(values.sfVoice === "custom" ? ["oaVoice"] : [])];
@@ -2179,7 +2215,7 @@ export default defineAddon({
             <div className="space-y-2.5 border-l-2 border-border pl-2.5">
               <Field name="micInComposer" />
               <Field name="asrProvider" />
-              {(oaInInput ? [...oaConn, "oaAsrModel"] : ["doubaoKey", "doubaoAppId"]).map((k) => (
+              {(oaInInput ? [...oaConn, "oaAsrModel"] : localInInput ? ["localLang"] : ["doubaoKey", "doubaoAppId"]).map((k) => (
                 <Field key={k} name={k} />
               ))}
               <SendOnRelease />
@@ -2233,7 +2269,7 @@ export default defineAddon({
       clearInterval(halvesTimer);
       for (const h of halves) h.offs.forEach((f) => f());
       slashOffs.forEach((f) => f());
-      [offTurn, offWait, offPreview, offRead, offBar, offSettings].forEach((f) => f());
+      [offTurn, offWait, offPreview, offRead, offBar, offSettings, offLocal].forEach((f) => f());
       subs.clear();
     };
   },
