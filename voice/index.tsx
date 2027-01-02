@@ -317,7 +317,8 @@ export default defineAddon({
       custom: { name: T("语音服务", "Speech service"), base: "", asr: "whisper-1", tts: "tts-1", voice: "alloy", prompt: true },
     };
     const asrOa = () => g.settings.get<string>("asrProvider") === "openai";
-    const asrLocal = () => g.settings.get<string>("asrProvider") === "local";
+    // TinyASR or X-ASR: the service knows which
+    const asrLocal = () => ["local", "xasr"].includes(g.settings.get<string>("asrProvider") ?? "");
     /** The picked preset with what's set over it; throws, saying what to fill in, when it can't be used yet. */
     const oaConf = () => {
       const id = g.settings.get<string>("oaPreset") || "siliconflow";
@@ -725,7 +726,7 @@ export default defineAddon({
     // starts it, so the model is there before you talk. What it can't do yet is said when you press
     let warmed = "";
     const warm = () => {
-      const now = inputOn() && asrLocal() ? g.settings.get<string>("localLang") || "zh-Hans" : "";
+      const now = inputOn() && asrLocal() ? `${g.settings.get<string>("asrProvider")} ${g.settings.get<string>("localLang")}` : "";
       if (now === warmed) return;
       warmed = now;
       if (now) localCheck().catch(() => {});
@@ -2300,7 +2301,7 @@ export default defineAddon({
       // A key used by both halves is shown once: in the input half when recognition uses it, else in the reading half
       const listening = values.enableInput !== false;
       const oaInInput = listening && values.asrProvider === "openai";
-      const localInInput = listening && values.asrProvider === "local";
+      const localInInput = listening && (values.asrProvider === "local" || values.asrProvider === "xasr");
       const doubaoInInput = listening && !oaInInput && !localInInput;
       const oaConn = ["oaPreset", "oaKey", "oaBaseURL"];
       const oaVoiceFields =
@@ -2312,7 +2313,7 @@ export default defineAddon({
             <div className="space-y-2.5 border-l-2 border-border pl-2.5">
               <Field name="micInComposer" />
               <Field name="asrProvider" />
-              {(oaInInput ? [...oaConn, "oaAsrModel"] : localInInput ? ["localLang"] : ["doubaoKey", "doubaoAppId"]).map((k) => (
+              {(oaInInput ? [...oaConn, "oaAsrModel"] : localInInput ? (values.asrProvider === "local" ? ["localLang"] : []) : ["doubaoKey", "doubaoAppId"]).map((k) => (
                 <Field key={k} name={k} />
               ))}
               <SendOnRelease />

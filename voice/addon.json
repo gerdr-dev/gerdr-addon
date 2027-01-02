@@ -1,6 +1,6 @@
 {
   "name": "语音",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "minGerdr": "0.2.113",
   "description": "按住 🎤（电脑上按住右 Option / 右 Alt）说话（豆包、硅基流动 / OpenAI 兼容接口，或本机离线识别，边说边进输入框），文字进输入框；点喇叭听回复（豆包、小米 MiMo、Azure、硅基流动 / OpenAI 兼容任选），长按输入框旁的 🔊 打开自动朗读：agent 做完就念，几个并行时排队、不重复。输入和朗读各有开关。",
   "icon": "icon.svg",
@@ -43,11 +43,15 @@
           "label": "硅基流动 / OpenAI 兼容"
         },
         {
+          "value": "xasr",
+          "label": "本机（X-ASR，离线，中英混说）"
+        },
+        {
           "value": "local",
-          "label": "本机（TinyASR，离线）"
+          "label": "本机（TinyASR，离线，更小）"
         }
       ],
-      "description": "豆包是流式识别，字随说随出；硅基流动等 OpenAI 兼容接口收整段音频，说话时每停顿一下就把那段送去识别，字晚一个停顿出来；本机识别也是流式，在你的电脑上认，不发给任何云服务。"
+      "description": "豆包是流式识别，字随说随出；硅基流动等 OpenAI 兼容接口收整段音频，说话时每停顿一下就把那段送去识别，字晚一个停顿出来；本机识别也是流式，在你的电脑上认，不发给任何云服务：X-ASR 认普通话和英语，混着说也行，下载约 180 MB、占约 550–800 MB 内存；TinyASR 只有约 37 MB，另有粤语、日语、韩语，没那么准。"
     },
     {
       "key": "localLang",
@@ -713,9 +717,10 @@
           "options": {
             "doubao": "Doubao (Volcengine)",
             "openai": "SiliconFlow / OpenAI-compatible",
-            "local": "This computer (TinyASR, offline)"
+            "xasr": "This computer (X-ASR, offline, Chinese + English)",
+            "local": "This computer (TinyASR, offline, smaller)"
           },
-          "description": "Doubao streams: words show as you say them. SiliconFlow and other OpenAI-compatible APIs take whole clips: each stretch is sent at your next pause, so words show a pause later. This computer streams too, and sends the recording to no cloud service."
+          "description": "Doubao streams: words show as you say them. SiliconFlow and other OpenAI-compatible APIs take whole clips: each stretch is sent at your next pause, so words show a pause later. This computer streams too, and sends the recording to no cloud service: X-ASR hears Mandarin and English, mixed as well (a download of about 180 MB, about 550–800 MB of memory); TinyASR is about 37 MB and also has Cantonese, Japanese and Korean, less accurately."
         },
         "localLang": {
           "title": "Language you speak",

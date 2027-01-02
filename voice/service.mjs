@@ -1,5 +1,9 @@
-// Recognition on this computer ("Recognize with" → This computer): TinyASR (github.com/dkaraush/tinyasr, Apache-2.0),
-// a ~37 MB model per language, run as WebAssembly — one file for every platform, nothing to compile or install.
+// Recognition on this computer ("Recognize with" → This computer), by one of two models:
+// - TinyASR (github.com/dkaraush/tinyasr, Apache-2.0), ~37 MB per language, run as WebAssembly: one file for every
+//   platform, nothing to compile or install.
+// - X-ASR (github.com/Gilgamesh-J/X-ASR, Apache-2.0), ~170 MB, Chinese and English mixed, run by sherpa-onnx's prebuilt
+//   Node module (one per platform, from npm). Measured on 90 real mixed utterances: 11.7% errors against TinyASR's
+//   16.5%, at an eighth of the time; it takes 550–800 MB of memory.
 //
 // Why a service and not the page: the model is loaded once for every window, and a phone uses the computer's. It is
 // "onDemand" (addon.json): the page's first message starts it, and it leaves when this recognizer is no longer picked,
@@ -11,9 +15,13 @@
 // end: true. The model runs in a worker thread (this same file), so it doesn't hold up Gerdr's lines on stdin.
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createReadStream, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { gunzipSync } from "node:zlib";
 
@@ -54,24 +62,91 @@ function serve() {
     ko: model("ko.tzf", "e35c44fd5da9f41daed7a7a2f18ef5cf3c00946a828de698258a28dce367dc4b"),
   };
 
+  // X-ASR, the 960 ms streaming one with punctuation, int8. sherpa-onnx publishes it as one .tar.bz2, which Node can't
+  // unpack; this repository has the same files one by one (the hashes are of sherpa-onnx's)
+  const XHF = "FreedomX77/X-ASR-960ms-INT8/resolve/2d28766fcedbb5ac4546e1c37564ee30b148ffe5";
+  const xfile = (name, sha256) => ({
+    name: `x-asr-960/${name}`,
+    sha256,
+    urls: ["https://huggingface.co", "https://hf-mirror.com"].map((h) => `${h}/${XHF}/${name}`),
+  });
+  const XASR = {
+    encoder: xfile("encoder.onnx", "017e3cf23097302dbc57ebd72cf4a209cf55c367920669e2d9ce9c0381a96ddd"),
+    decoder: xfile("decoder.onnx", "a1cbc9eac2d5e3fb6617a218c67ad6daaa7f4e0fd225f08b2c22ab0413c8c257"),
+    joiner: xfile("joiner.onnx", "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3"),
+    tokens: xfile("tokens.txt", "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"),
+    bpe: xfile("bpe.model", "f87a38025a5fdd1e4e9591f6a44bb81295097ce0b80df6f4ab9f44e52c64ca5f"),
+  };
+  const SHERPA = "2.0.4";
+  const SHERPA_SHA512 = {
+    "darwin-arm64": "s4NckU2HXB+cdWVELMnSGcTEzPUXB4lHGipESIuCWnUdsLWE68YmGuxczykgaWqci5uHFp2Szd19YRcjsSAv4Q==",
+    "darwin-x64": "5xy7EAeHETMxumpvH9XVNCu6ObK9SuSdqgYUoU73Ov3POAh7VM0axUGjPrfenRrdfkoomcs2jaTg48NvHama1Q==",
+    "win-x64": "Lf1A2KpglbuiGpGDZYmZmsCmo52VzpKJD/3UU2ZGbva1vx2SdrOy6regSTJEJ5+qLS+eyJTYZ6O78gwWNFPR3g==",
+    "win-arm64": "kYLuNMj2Gl+smZhqwrxeVa1t+TyM4Q/flcQ05aAWgt9xZp82augzRZCOozrROZ+Ez/z4teI1d92KmNp5tB/lww==",
+    "linux-x64": "jN2ZD8zg7WNLJtE9+qBytyQ6okyppEEfnjOZYE2dRQL1fLlfCwpA94y2W1RoF99dI6KxYHanvWILIqs0jsRSBQ==",
+    "linux-arm64": "iou2bxfwlEhQ+mx5D44dBL3RtpkZGdPmpFUrNEy2wORZRVJHZKSI4o+GyafWw/IkCpRF9eCGGZtFM0K1Nx6eMA==",
+  };
+
+  /** sherpa-onnx's Node module for this computer: a folder with sherpa-onnx.node and the libraries it loads. */
+  async function sherpa(onDownload) {
+    const plat = `${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
+    const sha512 = SHERPA_SHA512[plat];
+    if (!sha512) throw new Error(T(`X-ASR 不支持这台电脑（${plat}），换成 TinyASR 吧`, `X-ASR doesn't run on this computer (${plat}): pick TinyASR`));
+    const dir = path.join(DATA, `sherpa-onnx-${SHERPA}-${plat}`);
+    if (await stat(dir).catch(() => null)) return dir; // only ever put there whole (the rename below)
+    const pkg = `sherpa-onnx-${plat}`;
+    const tar = await firstGood(pkg, ["https://registry.npmjs.org", "https://registry.npmmirror.com"].map((h) => `${h}/${pkg}/-/${pkg}-${SHERPA}.tgz`), onDownload, (body) => {
+      if (createHash("sha512").update(body).digest("base64") !== sha512) throw new Error("checksum mismatch");
+      return gunzipSync(body);
+    });
+    const part = `${dir}.${Date.now()}.part`;
+    await mkdir(part, { recursive: true });
+    // A tar is 512-byte headers (the name at 0, the size in octal at 124), each followed by its file, padded
+    for (let at = 0; at + 512 <= tar.length && tar[at]; ) {
+      const text = (from, n) => tar.toString("utf8", at + from, at + from + n).split("\0")[0];
+      const size = parseInt(text(124, 12), 8) || 0;
+      const name = path.basename(text(0, 100)); // the package is flat: nothing lands outside the folder
+      if (/\.(node|dylib|dll|so)(\.|$)/.test(name)) await writeFile(path.join(part, name), tar.subarray(at + 512, at + 512 + size));
+      at += 512 + Math.ceil(size / 512) * 512;
+    }
+    await rename(part, dir).catch(async (e) => {
+      await rm(part, { recursive: true, force: true });
+      if (!(await stat(dir).catch(() => null))) throw e; // else another try got there first
+    });
+    return dir;
+  }
+
   /** Where a file is: the copy on disk when it's whole, else downloaded from the first source that gives the right bytes. */
   async function fetched({ name, sha256, urls }, onDownload) {
     const right = (b) => createHash("sha256").update(b).digest("hex") === sha256;
     const at = path.join(DATA, name);
-    const kept = await readFile(at).catch(() => null);
-    if (kept && right(kept)) return at;
+    if ((await sha256Of(at).catch(() => "")) === sha256) return at;
+    const bytes = await firstGood(name, urls, onDownload, (body, url) => {
+      const b = url.endsWith(".gz") ? gunzipSync(body) : body;
+      if (!right(b)) throw new Error("checksum mismatch");
+      return b;
+    });
+    await mkdir(path.dirname(at), { recursive: true });
+    const part = `${at}.${Date.now()}.part`; // its own: a language switched back and forth downloads twice
+    await writeFile(part, bytes);
+    await rename(part, at);
+    return at;
+  }
+
+  /** Read in pieces: the biggest is 155 MB, which the process would keep. */
+  async function sha256Of(file) {
+    const h = createHash("sha256");
+    for await (const c of createReadStream(file)) h.update(c);
+    return h.digest("hex");
+  }
+
+  /** What `check` makes of the first source whose bytes it takes (it throws on wrong ones). */
+  async function firstGood(name, urls, onDownload, check) {
     const failed = [];
     for (const url of urls) {
       try {
         onDownload();
-        const body = await download(url, name);
-        const bytes = url.endsWith(".gz") ? gunzipSync(body) : body;
-        if (!right(bytes)) throw new Error("checksum mismatch");
-        await mkdir(DATA, { recursive: true });
-        const part = `${at}.${Date.now()}.part`; // its own: a language switched back and forth downloads twice
-        await writeFile(part, bytes);
-        await rename(part, at);
-        return at;
+        return check(await download(url, name), url);
       } catch (e) {
         failed.push(`${new URL(url).host}: ${e.cause?.message ?? e.message}`);
       }
@@ -95,7 +170,7 @@ function serve() {
         timer = wait();
         chunks.push(c);
         got += c.length;
-        if (!name.endsWith(".tzf") || Date.now() - told < 1000) continue; // the others are over in a moment
+        if (!(name.endsWith(".tzf") || total > 5e6) || Date.now() - told < 1000) continue; // the others are over in a moment
         told = Date.now();
         progress = `${(got / 1e6).toFixed(0)}${total ? ` / ${(total / 1e6).toFixed(0)}` : ""} MB`;
         status(T(`正在下载本机识别模型：${progress}`, `Downloading the recognition model: ${progress}`));
@@ -106,7 +181,7 @@ function serve() {
     }
   }
 
-  let lang = ""; // the language to recognize; "" while another recognizer is picked
+  let lang = ""; // the language to recognize, or "x-asr"; "" while another recognizer is picked
   let engine = null; // {lang, ready: Promise<Worker>, known: Promise, up, error}: the model of `lang`, being fetched or loaded
   let progress = "";
   let leaving; // the timer that ends the process
@@ -141,7 +216,12 @@ function serve() {
   async function open(mine) {
     status(T("正在准备本机识别…", "Getting recognition on this computer ready…"));
     const get = (f) => fetched(f, mine.tell);
-    const files = { wasm: await get(ENGINE), vad: await get(VAD), asr: await get(PACKS[mine.lang]) };
+    const files = {};
+    if (mine.lang === "x-asr") {
+      files.sherpa = await sherpa(mine.tell);
+      for (const k in XASR) files[k] = await get(XASR[k]);
+      files.words = path.join(DATA, "x-asr-960", "words.txt");
+    } else Object.assign(files, { wasm: await get(ENGINE), vad: await get(VAD), asr: await get(PACKS[mine.lang]) });
     if (engine !== mine) throw new Error("superseded"); // another language or recognizer was picked meanwhile
     const worker = new Worker(new URL(import.meta.url), { workerData: { ...files, lang: mine.lang } });
     mine.worker = worker;
@@ -200,8 +280,8 @@ function serve() {
       if (m.type === "hello") zh = m.lang !== "en";
       else if (m.type === "settings") {
         const s = m.settings ?? {};
-        const picked = s.enableInput !== false && s.asrProvider === "local";
-        const next = picked ? (PACKS[s.localLang] ? s.localLang : "zh-Hans") : "";
+        const pick = s.enableInput !== false ? s.asrProvider : "";
+        const next = pick === "xasr" ? "x-asr" : pick === "local" ? (PACKS[s.localLang] ? s.localLang : "zh-Hans") : "";
         if (next === lang && (lang || engine)) return;
         lang = next;
         clearTimeout(leaving);
@@ -217,10 +297,77 @@ function serve() {
     .on("close", () => process.exit(0)); // Gerdr closes stdin to stop us
 }
 
-// ---------- the worker thread: TinyASR's C API (include/tinyasr.h) over WebAssembly ----------
+// ---------- the worker thread: the recordings, each a session of the model picked ----------
 
+// A model gives open(words) → a session with {done, hyp}; hear(session, floats) and finish(session) put what was said
+// there, hear telling whether it changed; free(session)
 async function recognizer(files) {
-  const { lang } = files;
+  const model = files.lang === "x-asr" ? xasr(files) : await tinyasr(files);
+  const sessions = new Map(); // id → {s, pcm: […], at}
+
+  /** No space at the start, nor between Chinese sentences (Korean has its own). */
+  const tidy = (t) => t.trimStart().replace(/(?<=[\u3000-\u9fff\uff00-\uffef]) +(?=[\u3000-\u9fff])/g, "");
+
+  function open(id, words) {
+    for (const [k, o] of sessions) if (Date.now() - o.at > 60_000) close(k); // its window went away
+    sessions.set(id, { s: model.open(words ?? []), pcm: [], at: Date.now() });
+  }
+  function close(id) {
+    const o = sessions.get(id);
+    if (o) model.free(o.s);
+    sessions.delete(id);
+  }
+
+  /** What has come in since the last time, at once: a slow computer catches up instead of falling behind. */
+  function work(id) {
+    const o = sessions.get(id);
+    if (!o) return;
+    try {
+      const pcm = Buffer.concat(o.pcm);
+      o.pcm = [];
+      o.queued = false;
+      const n = pcm.length >> 1;
+      let changed = false;
+      if (n) {
+        const floats = new Float32Array(n);
+        for (let i = 0; i < n; i++) floats[i] = pcm.readInt16LE(i * 2) / 0x8000;
+        changed = model.hear(o.s, floats);
+      }
+      if (o.end) {
+        model.finish(o.s);
+        // "..." is TinyASR's mark for a sentence cut off, not something said
+        parentPort.postMessage({ id, done: tidy(o.s.done + o.s.hyp).replace(/(\.{3}|…)\s*$/, ""), hyp: "", end: true });
+        close(id);
+      } else if (changed) {
+        const done = tidy(o.s.done);
+        parentPort.postMessage({ id, done, hyp: tidy(o.s.done + o.s.hyp).slice(done.length) });
+      }
+    } catch (e) {
+      close(id);
+      parentPort.postMessage({ id, error: e.message });
+    }
+  }
+
+  parentPort.on("message", ({ id, pcm, words, end, close: drop }) => {
+    if (drop) return close(id);
+    try {
+      if (!sessions.has(id)) open(id, words);
+    } catch (e) {
+      return parentPort.postMessage({ id, error: e.message });
+    }
+    const o = sessions.get(id);
+    o.at = Date.now();
+    if (pcm.length) o.pcm.push(pcm);
+    o.end ||= end;
+    if (!o.queued) setImmediate(work, id); // after the messages already here
+    o.queued = true;
+  });
+  parentPort.postMessage({ ready: true });
+}
+
+// ---------- TinyASR: its C API (include/tinyasr.h) over WebAssembly ----------
+
+async function tinyasr({ lang, ...files }) {
   const [wasm, vad, asr] = await Promise.all([files.wasm, files.vad, files.asr].map((f) => readFile(f)));
   const { instance } = await WebAssembly.instantiate(wasm, { env: { now: () => performance.now() / 1000 } });
   const x = instance.exports;
@@ -240,6 +387,7 @@ async function recognizer(files) {
     const m = heap();
     return Buffer.from(m.subarray(p, m.indexOf(0, p))).toString();
   };
+  const str = (p) => (p ? read(p) : "");
   const ERR = 512;
   const err = x.tinyasr_alloc(ERR);
   const models = lent(asr, (a, an) => lent(vad, (v, vn) => x.tinyasr_load(a, an, v, vn, err, ERR)));
@@ -248,14 +396,10 @@ async function recognizer(files) {
   // Beam search is what uses the hints, but it can lose whole stretches of fast speech (tinyasr issue #91). Measured:
   // Chinese gets names right only with it and lost nothing; English lost sentences, and is as good without
   const BEAM = lang === "en" ? 1 : 4;
-  const sessions = new Map(); // id → {s, done, hyp, pcm: […], at}
-
   const wordsOf = (ws) => (ws ?? []).map((w) => (w.join ? "" : " ") + w.text).join("");
-  /** No space at the start, nor between Chinese sentences (Korean has its own). */
-  const tidy = (t) => t.trimStart().replace(/(?<=[\u3000-\u9fff\uff00-\uffef]) +(?=[\u3000-\u9fff])/g, "");
 
   /** Takes the session's events; whether the text changed. */
-  function hear(o, events) {
+  function take(o, events) {
     if (!events) return false;
     const was = o.done + o.hyp;
     let { done, hyp } = o;
@@ -270,63 +414,142 @@ async function recognizer(files) {
     return done + hyp !== was || settled;
   }
 
-  function open(id, words) {
-    for (const [k, o] of sessions) if (Date.now() - o.at > 60_000) close(k); // its window went away
-    const s = lent(cstr(lang), (l) => x.tinyasr_session_new(models, l, 0, BEAM, 0, err, ERR));
-    if (!s) throw new Error(read(err));
-    if (words?.length) lent(cstr(words.join(", ")), (w) => x.tinyasr_session_set_context(s, w, 0, 0, 0));
-    sessions.set(id, { s, done: "", hyp: "", pcm: [], at: Date.now() });
+  return {
+    open(words) {
+      const s = lent(cstr(lang), (l) => x.tinyasr_session_new(models, l, 0, BEAM, 0, err, ERR));
+      if (!s) throw new Error(read(err));
+      if (words.length) lent(cstr(words.join(", ")), (w) => x.tinyasr_session_set_context(s, w, 0, 0, 0));
+      return { s, done: "", hyp: "" };
+    },
+    hear: (o, floats) => lent(new Uint8Array(floats.buffer), (p) => take(o, str(x.tinyasr_session_push(o.s, p, floats.length)))),
+    finish: (o) => void take(o, str(x.tinyasr_session_finish(o.s))),
+    free: (o) => x.tinyasr_session_free(o.s),
+  };
+}
+
+// ---------- X-ASR: sherpa-onnx's Node module, called as its own sherpa-onnx-node package does ----------
+
+function xasr(files) {
+  const so = createRequire(import.meta.url)(path.join(files.sherpa, "sherpa-onnx.node"));
+  setFlagsFromString("--expose-gc");
+  const gc = runInNewContext("gc");
+  const vocab = `${files.bpe}.vocab`;
+  writeFileSync(vocab, bpeVocab(readFileSync(files.bpe)));
+
+  // This module takes hint words only when the model is loaded (sherpa-onnx has them per stream; the Node module
+  // doesn't pass them on), and loading takes over a second. So the words add up, the newest first, and it loads
+  // again only for one it hasn't had; the sound waits meanwhile and is caught up with, nothing of it is lost.
+  const KEEP = 100;
+  let words = [];
+  try {
+    words = readFileSync(files.words, "utf8").split("\n").filter(Boolean); // last time's, so the first recording seldom waits
+  } catch {
+    // the first time
   }
-  function close(id) {
-    const o = sessions.get(id);
-    if (o) x.tinyasr_session_free(o.s);
-    sessions.delete(id);
+  // One word it can't spell (it has no digits, for one) and it takes none of them: only the characters it knows
+  const known = new Set(readFileSync(files.tokens, "utf8").split("\n").map((l) => l.slice(0, l.lastIndexOf(" "))).filter((t) => /^[A-Za-z\u4e00-\u9fff]$/.test(t)));
+  const clean = (w) => [...w].map((c) => (known.has(c) ? c : " ")).join("").replace(/ +/g, " ").trim();
+  const load = () => {
+    writeFileSync(files.words, words.map((w) => `${w}\n`).join(""));
+    const r = so.createOnlineRecognizer({
+      featConfig: { sampleRate: 16000, featureDim: 80 },
+      modelConfig: {
+        transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
+        tokens: files.tokens,
+        numThreads: 2,
+        modelingUnit: "cjkchar+bpe",
+        bpeVocab: vocab,
+      },
+      decodingMethod: "modified_beam_search",
+      maxActivePaths: 4,
+      ...(words.length ? { hotwordsFile: files.words, hotwordsScore: 1.5 } : {}),
+      // A pause settles what was said before it
+      enableEndpoint: true,
+      rule1MinTrailingSilence: 2.4,
+      rule2MinTrailingSilence: 1.2,
+      rule3MinUtteranceLength: 1e6,
+    });
+    if (!r) throw new Error("sherpa-onnx couldn't load the model");
+    return r;
+  };
+  let model = load();
+
+  // It spells abbreviations out: "C S V"
+  const text = (o) => JSON.parse(so.getOnlineStreamResultAsJson(o.r, o.s)).text.replace(/\b[A-Z](?: [A-Z])+\b/g, (m) => m.replaceAll(" ", ""));
+  /** What follows a pause. It often leaves out the mark there, and the two would run together. */
+  const spaced = (o, t) => (o.done && t ? (/[\u4e00-\u9fff]$/.test(o.done) ? "，" : /\w$/.test(o.done) ? ", " : " ") : "") + t.trimStart();
+  function hear(o, samples) {
+    const was = o.hyp;
+    let settled = false;
+    if (!o.s) {
+      o.r = model ??= load();
+      o.s = so.createOnlineStream(o.r);
+    }
+    so.acceptWaveformOnline(o.s, { samples, sampleRate: 16000 });
+    while (so.isOnlineStreamReady(o.r, o.s)) {
+      so.decodeOnlineStream(o.r, o.s);
+      if (!so.isEndpoint(o.r, o.s)) continue;
+      const t = text(o);
+      if (t) [o.done, settled] = [o.done + spaced(o, t), true];
+      so.reset(o.r, o.s);
+    }
+    o.hyp = spaced(o, text(o));
+    return settled || o.hyp !== was;
   }
 
-  /** What has come in since the last time, at once: a slow computer catches up instead of falling behind. */
-  function work(id) {
-    const o = sessions.get(id);
-    if (!o) return;
-    try {
-      const pcm = Buffer.concat(o.pcm);
-      o.pcm = [];
-      o.queued = false;
-      const n = pcm.length >> 1;
-      let changed = false;
-      if (n) {
-        const floats = new Float32Array(n);
-        for (let i = 0; i < n; i++) floats[i] = pcm.readInt16LE(i * 2) / 0x8000;
-        changed = lent(new Uint8Array(floats.buffer), (p) => hear(o, str(x.tinyasr_session_push(o.s, p, n))));
+  return {
+    open(hints) {
+      const now = [...new Set(hints.map(clean).filter((w) => w.length > 1))];
+      if (now.some((w) => !words.includes(w))) {
+        words = [...new Set([...now, ...words])].slice(0, KEEP);
+        model = null; // a recording still using it holds its own
+        gc(); // the ~200 MB behind it are invisible to V8, which would let them pile up
       }
-      if (o.end) {
-        hear(o, str(x.tinyasr_session_finish(o.s)));
-        // "..." is its mark for a sentence cut off, not something said
-        parentPort.postMessage({ id, done: tidy(o.done + o.hyp).replace(/(\.{3}|…)\s*$/, ""), hyp: "", end: true });
-        close(id);
-      } else if (changed) {
-        const done = tidy(o.done);
-        parentPort.postMessage({ id, done, hyp: tidy(o.done + o.hyp).slice(done.length) });
-      }
-    } catch (e) {
-      close(id);
-      parentPort.postMessage({ id, error: e.message });
-    }
-  }
-  const str = (p) => (p ? read(p) : "");
+      return { done: "", hyp: "" }; // the model comes with the first sound: what gc() let go of is freed only after this tick
+    },
+    hear,
+    // The last words come out only once it has heard a good second past them
+    finish: (o) => void hear(o, new Float32Array(16000 * 2.5)),
+    free: () => {}, // with the garbage
+  };
+}
 
-  parentPort.on("message", ({ id, pcm, words, end, close: drop }) => {
-    if (drop) return close(id);
-    try {
-      if (!sessions.has(id)) open(id, words);
-    } catch (e) {
-      return parentPort.postMessage({ id, error: e.message });
+/** sentencepiece's .model as the "piece<tab>score" lines sherpa-onnx wants. It's a protobuf: field 1, repeated, is a
+ *  piece {1: its text, 2: its score, a float}. */
+function bpeVocab(b) {
+  let at = 0;
+  const varint = () => {
+    let n = 0;
+    for (let k = 1; ; k *= 128) {
+      const c = b[at++];
+      n += (c & 127) * k;
+      if (c < 128) return n;
     }
-    const o = sessions.get(id);
-    o.at = Date.now();
-    if (pcm.length) o.pcm.push(pcm);
-    o.end ||= end;
-    if (!o.queued) setImmediate(work, id); // after the messages already here
-    o.queued = true;
+  };
+  /** Each field up to `end`: its number, and where its content is. */
+  const fields = (end, fn) => {
+    while (at < end) {
+      const tag = varint();
+      const n = (tag & 7) === 2 ? varint() : 0;
+      const from = at;
+      if ((tag & 7) === 0) varint();
+      else at += { 1: 8, 2: n, 5: 4 }[tag & 7];
+      const next = at;
+      fn(tag >> 3, from, next);
+      at = next;
+    }
+  };
+  let out = "";
+  fields(b.length, (f, from, to) => {
+    if (f !== 1) return;
+    let piece = "";
+    let score = 0;
+    at = from;
+    fields(to, (g, a, z) => {
+      if (g === 1) piece = b.toString("utf8", a, z);
+      else if (g === 2) score = b.readFloatLE(a);
+    });
+    out += `${piece}\t${score}\n`;
   });
-  parentPort.postMessage({ ready: true });
+  return out;
 }
